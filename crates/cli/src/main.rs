@@ -340,12 +340,18 @@ fn within(text: &str, allowed: std::ops::RangeInclusive<u64>, refusal: &str) -> 
 /// Parses a time such as `30m`, `12h` or `7d` into seconds. Zero and overflow are errors.
 fn duration(text: &str) -> Result<u64, Error> {
     let wrong = || Error::Local(format!("{text} is not a time: write it as 30m, 12h or 7d."));
-    let (number, unit) = text.split_at(text.len().saturating_sub(1));
-    let number: u64 = number.parse().map_err(|_| wrong())?;
+    // The unit is the last character, which need not be one byte: `5é` must be an error, not
+    // a split inside `é`.
+    let Some(unit) = text.chars().next_back() else {
+        return Err(wrong());
+    };
+    let number: u64 = text[..text.len() - unit.len_utf8()]
+        .parse()
+        .map_err(|_| wrong())?;
     let unit = match unit {
-        "m" => 60,
-        "h" => 3600,
-        "d" => 86_400,
+        'm' => 60,
+        'h' => 3600,
+        'd' => 86_400,
         _ => return Err(wrong()),
     };
     number
@@ -456,11 +462,26 @@ fn records_path() -> Option<PathBuf> {
     key::config_dir().map(|dir| dir.join("sent.json"))
 }
 
-fn read_records() -> Vec<Record> {
-    records_path()
-        .and_then(|path| std::fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+/// The links this computer sent. No file yet means none. A file that can't be read is an error
+/// and is left alone: it holds the owner tokens that stop those links, so it is never replaced
+/// unread.
+fn read_records() -> Result<Vec<Record>, Error> {
+    let Some(path) = records_path() else {
+        return Ok(Vec::new());
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(Error::Local(format!("{}: {error}", path.display()))),
+    };
+    serde_json::from_slice(&bytes).map_err(|error| {
+        Error::Local(format!(
+            "{} could not be read ({error}). It lists the links this computer sent, with what \
+             stops them, so it was left as it is. Repair it, or move it elsewhere to start a new \
+             list.",
+            path.display()
+        ))
+    })
 }
 
 fn write_records(records: &[Record]) -> Result<(), Error> {
@@ -581,7 +602,15 @@ async fn send_files(cli: &Cli, args: &SendArgs) -> Result<(), Error> {
 }
 
 fn remember(sent: &Sent) {
-    let mut records = read_records();
+    let mut records = match read_records() {
+        Ok(records) => records,
+        Err(error) => {
+            eprintln!(
+                "The link works, but this computer could not note it to stop it later: {error}"
+            );
+            return;
+        }
+    };
     records.push(Record {
         id: sent.id.clone(),
         owner: sent.owner.clone(),
@@ -599,7 +628,7 @@ fn remember(sent: &Sent) {
 }
 
 fn links(json: bool) -> Result<(), Error> {
-    let records = read_records();
+    let records = read_records()?;
     if json {
         let list: Vec<_> = records
             .iter()
@@ -649,7 +678,7 @@ fn id_of(text: &str) -> String {
 async fn delete(cli: &Cli, link: &str) -> Result<(), Error> {
     let session = session(cli, true)?;
     let id = id_of(link);
-    let mut records = read_records();
+    let mut records = read_records()?;
     let Some(at) = records.iter().position(|record| record.id == id) else {
         return Err(Error::Local(
             "This computer did not send that link, so it cannot stop it. The account page can."
@@ -659,7 +688,10 @@ async fn delete(cli: &Cli, link: &str) -> Result<(), Error> {
     let path = format!("/api/v1/transfers/{id}/delete");
     session
         .api
-        .call::<_, serde_json::Value>(&path, &serde_json::json!({ "owner": records[at].owner }))
+        .call_once::<_, serde_json::Value>(
+            &path,
+            &serde_json::json!({ "owner": records[at].owner }),
+        )
         .await?;
     records.remove(at);
     write_records(&records)?;
@@ -979,7 +1011,19 @@ mod tests {
         assert_eq!(duration("30m").unwrap(), 1800);
         assert_eq!(duration("12h").unwrap(), 43_200);
         assert_eq!(duration("7d").unwrap(), 604_800);
-        for wrong in ["", "7", "d", "0d", "-1d", "7w", "99999999999999999999d"] {
+        for wrong in [
+            "",
+            "7",
+            "d",
+            "0d",
+            "-1d",
+            "7w",
+            "99999999999999999999d",
+            "5é",
+            "é",
+            "7дн",
+            "30m\u{301}",
+        ] {
             assert!(duration(wrong).is_err(), "{wrong}");
         }
         assert_eq!(day(0), "1970-01-01");

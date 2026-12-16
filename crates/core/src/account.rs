@@ -167,8 +167,13 @@ pub(crate) fn unwrap(
         return Err(Error::InvalidLength);
     }
     let plain = sealed::open(key, &wrap_aad(slot, account), wrapped)?;
-    let bytes: [u8; KEY_LEN] = plain[..].try_into().map_err(|_| Error::InvalidLength)?;
-    Ok(VaultKey::from_bytes(bytes))
+    if plain.len() != KEY_LEN {
+        return Err(Error::InvalidLength);
+    }
+    // Copied straight into wiped memory, with no plain array in between.
+    let mut bytes = Zeroizing::new([0u8; KEY_LEN]);
+    bytes.copy_from_slice(&plain);
+    Ok(VaultKey(bytes))
 }
 
 fn wrap_aad(slot: Slot, account: &AccountId) -> Vec<u8> {

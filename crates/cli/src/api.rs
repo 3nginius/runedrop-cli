@@ -5,6 +5,11 @@
 //! seconds are retried, up to 5 attempts in total, with exponential backoff. Any other response
 //! is final. A 2xx body is decoded into the caller's type, and anything else becomes
 //! [`Error::Refused`] with the server's error code.
+//!
+//! A request that may have reached the server before the connection failed is only retried by
+//! [`Api::call`], for requests that are safe to repeat. [`Api::call_once`] is for the rest, such
+//! as an unlock that counts a download: it retries only what was never sent, and otherwise
+//! returns [`Error::NoReply`].
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,6 +34,8 @@ pub enum Error {
     },
     /// The API or storage could not be reached, or did not answer in time.
     Network(String),
+    /// A request that must not be repeated got no answer, and it may have been carried out.
+    NoReply(String),
     /// Data that failed to decrypt, or a response that failed to parse. None of it is used.
     Damaged(String),
     /// A local problem, such as a file that can't be read or written, or a bad argument.
@@ -58,6 +65,11 @@ impl std::fmt::Display for Error {
                 Ok(())
             }
             Error::Network(what) => write!(f, "The server could not be reached: {what}"),
+            Error::NoReply(what) => write!(
+                f,
+                "No answer came from the server ({what}). It may have done what was asked, so \
+                 check before trying again."
+            ),
             Error::Damaged(what) => write!(f, "{what}"),
             Error::Local(what) => write!(f, "{what}"),
         }
@@ -68,7 +80,7 @@ impl std::error::Error for Error {}
 
 impl From<NoAnswer> for Error {
     fn from(error: NoAnswer) -> Self {
-        Error::Network(error.0)
+        Error::Network(error.reason)
     }
 }
 
@@ -153,6 +165,15 @@ const FIRST_WAIT: Duration = Duration::from_millis(500);
 /// returned to the caller as an error.
 const LONGEST_WAIT: u64 = 60;
 
+/// Whether a request may be sent again after it may already have reached the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Repeat {
+    /// Doing it twice has the same effect as doing it once.
+    Safe,
+    /// Doing it twice would count or change something twice, or answer misleadingly.
+    Once,
+}
+
 /// Client for the RuneDrop API over a [`Transport`]. Clones share the transport.
 pub struct Api<T: Transport> {
     transport: Arc<T>,
@@ -193,15 +214,34 @@ impl<T: Transport> Api<T> {
         }
     }
 
-    /// Sends `body` as JSON to `path` and decodes the response as `R`.
+    /// Sends `body` as JSON to `path` and decodes the response as `R`. Only for requests that
+    /// are safe to repeat: see the module docs.
     pub async fn call<B: Serialize + ?Sized, R: DeserializeOwned>(
         &self,
         path: &str,
         body: &B,
     ) -> Result<R, Error> {
+        self.request(path, body, Repeat::Safe).await
+    }
+
+    /// Like [`Api::call`], for a request that must not be carried out twice.
+    pub async fn call_once<B: Serialize + ?Sized, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<R, Error> {
+        self.request(path, body, Repeat::Once).await
+    }
+
+    async fn request<B: Serialize + ?Sized, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+        repeat: Repeat,
+    ) -> Result<R, Error> {
         let body =
             Bytes::from(serde_json::to_vec(body).map_err(|error| Error::Local(error.to_string()))?);
-        let reply = self.post(path, body).await?;
+        let reply = self.post(path, body, repeat).await?;
         serde_json::from_slice(&reply.body).map_err(|error| {
             Error::Damaged(format!(
                 "The server's answer could not be read ({error}){}.",
@@ -211,14 +251,15 @@ impl<T: Transport> Api<T> {
     }
 
     /// Posts an encoded JSON body, retrying as described in the module docs.
-    async fn post(&self, path: &str, body: Bytes) -> Result<Reply, Error> {
+    async fn post(&self, path: &str, body: Bytes, repeat: Repeat) -> Result<Reply, Error> {
         let authorization = self.authorization.as_ref().map(Authorization::as_str);
         let mut pause = FIRST_WAIT;
         let mut attempt = 1;
         loop {
             let outcome = self.transport.post(path, authorization, body.clone()).await;
             let again = match &outcome {
-                Err(_) => Some(pause),
+                Err(failure) if failure.unsent || repeat == Repeat::Safe => Some(pause),
+                Err(_) => None,
                 Ok(reply) if reply.status == 503 => Some(pause),
                 Ok(reply) if reply.status == 429 => {
                     // Only a short `rate-limited` wait is retried. `allowance-used` means the
@@ -244,7 +285,13 @@ impl<T: Transport> Api<T> {
                     attempt += 1;
                 }
                 _ => {
-                    let reply = outcome?;
+                    let reply = match outcome {
+                        Ok(reply) => reply,
+                        Err(failure) if !failure.unsent && repeat == Repeat::Once => {
+                            return Err(Error::NoReply(failure.reason));
+                        }
+                        Err(failure) => return Err(failure.into()),
+                    };
                     if (200..300).contains(&reply.status) {
                         return Ok(reply);
                     }
@@ -314,5 +361,92 @@ mod tests {
             request_id: None,
         };
         assert_eq!(refusal(&reply).code(), Some("http-502"));
+    }
+
+    /// Answers `post` from a script, in order, and counts the requests.
+    struct Script {
+        answers: std::sync::Mutex<std::collections::VecDeque<Result<Reply, NoAnswer>>>,
+        posted: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Script {
+        fn new(answers: Vec<Result<Reply, NoAnswer>>) -> Arc<Self> {
+            Arc::new(Self {
+                answers: std::sync::Mutex::new(answers.into()),
+                posted: std::sync::atomic::AtomicUsize::new(0),
+            })
+        }
+
+        fn posted(&self) -> usize {
+            self.posted.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl Transport for Script {
+        async fn post(
+            &self,
+            _path: &str,
+            _authorization: Option<&str>,
+            _body: Bytes,
+        ) -> Result<Reply, NoAnswer> {
+            self.posted
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.answers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("a scripted answer")
+        }
+
+        async fn put(&self, _url: &str, _body: Bytes) -> Result<u16, NoAnswer> {
+            Err(NoAnswer::unsent("not scripted"))
+        }
+
+        async fn get(
+            &self,
+            _url: &str,
+            _range: Option<(u64, u64)>,
+            _most: u64,
+        ) -> Result<Reply, NoAnswer> {
+            Err(NoAnswer::unsent("not scripted"))
+        }
+    }
+
+    fn done() -> Result<Reply, NoAnswer> {
+        Ok(Reply {
+            status: 200,
+            body: Bytes::from_static(b"{}"),
+            request_id: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_request_that_may_have_arrived_is_repeated_only_when_that_is_safe() {
+        let lost = || Err(NoAnswer::after_sending("connection reset"));
+
+        let script = Script::new(vec![lost(), done()]);
+        let api = Api::new(Arc::clone(&script), None);
+        api.call::<_, serde_json::Value>("/api/v1/plan", &())
+            .await
+            .unwrap();
+        assert_eq!(script.posted(), 2);
+
+        let script = Script::new(vec![lost(), done()]);
+        let api = Api::new(Arc::clone(&script), None);
+        let error = api
+            .call_once::<_, serde_json::Value>("/api/v1/files/unlock", &())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::NoReply(_)), "{error}");
+        assert!(error.to_string().contains("check before trying again"));
+        assert_eq!(script.posted(), 1);
+
+        // Never sent, so even a request that counts something is sent again.
+        let script = Script::new(vec![Err(NoAnswer::unsent("connection refused")), done()]);
+        let api = Api::new(Arc::clone(&script), None);
+        api.call_once::<_, serde_json::Value>("/api/v1/files/unlock", &())
+            .await
+            .unwrap();
+        assert_eq!(script.posted(), 2);
     }
 }

@@ -28,7 +28,30 @@ pub struct Reply {
 
 /// No response arrived: the connection failed, dropped, or timed out. Usually worth retrying.
 #[derive(Debug, Clone)]
-pub struct NoAnswer(pub String);
+pub struct NoAnswer {
+    pub reason: String,
+    /// The request never left this computer, so sending it again can't do anything twice.
+    /// False whenever it may have reached the server, even if that is unlikely.
+    pub unsent: bool,
+}
+
+impl NoAnswer {
+    /// The request was not sent: no connection, or refused before sending.
+    pub fn unsent(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            unsent: true,
+        }
+    }
+
+    /// The request may have reached the server, and only the answer is missing.
+    pub fn after_sending(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            unsent: false,
+        }
+    }
+}
 
 /// Sends requests to the API and to storage. [`Http`] is the network implementation. Tests can
 /// implement it to answer requests in-process.
@@ -97,8 +120,8 @@ impl Http {
         if url.starts_with("https://") || (self.local && url.starts_with("http://")) {
             Ok(())
         } else {
-            Err(NoAnswer(
-                "the server named a storage address that is not https://".into(),
+            Err(NoAnswer::unsent(
+                "the server named a storage address that is not https://",
             ))
         }
     }
@@ -111,10 +134,15 @@ impl Http {
         within: Duration,
         most: u64,
     ) -> Result<Reply, NoAnswer> {
+        // Only a failure to connect is known to have sent nothing. hyper already resends a
+        // request on a pooled connection that closed before the request was written.
         let response = tokio::time::timeout(within, self.client.request(request))
             .await
-            .map_err(|_| NoAnswer("no answer in time".into()))?
-            .map_err(|error| NoAnswer(describe(&error)))?;
+            .map_err(|_| NoAnswer::after_sending("no answer in time"))?
+            .map_err(|error| match error.is_connect() {
+                true => NoAnswer::unsent(describe(&error)),
+                false => NoAnswer::after_sending(describe(&error)),
+            })?;
         let status = response.status().as_u16();
         let request_id = response
             .headers()
@@ -147,7 +175,7 @@ impl Transport for Http {
         }
         let request = request
             .body(Full::new(body))
-            .map_err(|error| NoAnswer(error.to_string()))?;
+            .map_err(|error| NoAnswer::unsent(error.to_string()))?;
         // Generous because completing a multipart upload with thousands of parts can be slow.
         self.send(request, Duration::from_secs(180), MOST_API_BYTES)
             .await
@@ -163,7 +191,7 @@ impl Transport for Http {
             .uri(url)
             .header(header::USER_AGENT, USER_AGENT)
             .body(Full::new(body))
-            .map_err(|error| NoAnswer(error.to_string()))?;
+            .map_err(|error| NoAnswer::unsent(error.to_string()))?;
         Ok(self.send(request, within, 1 << 20).await?.status)
     }
 
@@ -183,7 +211,7 @@ impl Transport for Http {
         }
         let request = request
             .body(Full::new(Bytes::new()))
-            .map_err(|error| NoAnswer(error.to_string()))?;
+            .map_err(|error| NoAnswer::unsent(error.to_string()))?;
         // This only bounds the wait for headers. A body that stalls is caught by `STALL` in
         // `read`.
         self.send(request, Duration::from_secs(3600), most).await
@@ -196,9 +224,9 @@ async fn read(mut body: Incoming, most: u64) -> Result<Bytes, NoAnswer> {
     let mut read = Vec::new();
     loop {
         let frame = match tokio::time::timeout(STALL, body.frame()).await {
-            Err(_) => return Err(NoAnswer("the connection stalled".into())),
+            Err(_) => return Err(NoAnswer::after_sending("the connection stalled")),
             Ok(None) => break,
-            Ok(Some(Err(error))) => return Err(NoAnswer(describe(&error))),
+            Ok(Some(Err(error))) => return Err(NoAnswer::after_sending(describe(&error))),
             Ok(Some(Ok(frame))) => frame,
         };
         if let Ok(data) = frame.into_data() {

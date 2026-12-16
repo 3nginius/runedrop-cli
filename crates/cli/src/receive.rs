@@ -340,7 +340,8 @@ pub async fn download<T: Transport>(
         body["password_proof"] = json!(encoding::encode(proof));
     }
     let path = format!("/api/transfers/{}/unlock", link.id);
-    let unlocked: UnlockReply = api.anonymous().call(&path, &body).await?;
+    // An unlock counts a download, so it is never sent twice.
+    let unlocked: UnlockReply = api.anonymous().call_once(&path, &body).await?;
     let sources = sources(api, link, &auth, opened, unlocked, &*watch).await?;
     write_all(
         api,
@@ -454,8 +455,10 @@ async fn sources<T: Transport>(
     }
     // With an API key, ask for full speed. The download is then counted against the plan.
     if api.authorized() {
+        // Counted against the plan's downloads, so never sent twice. Without an answer the
+        // download goes on slowly.
         let lifted = api
-            .call::<_, UrlReply>(
+            .call_once::<_, UrlReply>(
                 "/api/v1/transfers/fast",
                 &json!({ "id": link.id.to_string(), "auth": auth, "pass": slow.pass }),
             )
@@ -690,9 +693,11 @@ async fn fetch_chunks<T: Transport>(
                 }
                 status => last = status.to_string(),
             },
-            Err(error) => last = error.0,
+            Err(error) => last = error.reason,
         }
-        tokio::time::sleep(Duration::from_secs((1u64 << attempt.min(5)).min(30))).await;
+        if attempt + 1 < FETCH_ATTEMPTS {
+            tokio::time::sleep(Duration::from_secs((1u64 << attempt.min(5)).min(30))).await;
+        }
     }
     let sealed = sealed
         .ok_or_else(|| Error::Network(format!("part of the download did not come ({last})")))?;

@@ -400,6 +400,9 @@ if (!process.argv.includes('--no-wasm')) {
       same(`${at} item ${i} in another account`, code(() => otherVault.openItem(unhex(item.id), unhex(item.sealed))), 'decrypt');
     }
     same(`${at} item too large`, code(() => vault.sealItem(new Uint8Array(16), new Uint8Array(12), new Uint8Array(16 * 1024 + 1))), 'too-large');
+    // Lengths whose sum wraps around in 32 bits must be refused, not matched and then sliced.
+    same(`${at} item lengths that wrap around`, code(() => vault.openItems(new Uint8Array(32), new Uint8Array(0), new Uint32Array([0xffffffff, 1]))), 'invalid-length');
+    same(`${at} item names that do not match the lengths`, code(() => vault.openNamedItems(new Uint8Array(15), new Uint8Array(0), new Uint32Array([0]))), 'invalid-length');
     for (const [i, named] of a.item_ids.entries()) {
       same(`${at} item id ${i}`, hex(vault.itemId(unhex(named.name))), named.id);
       same(`${at} item id ${i} in another account`, hex(otherVault.itemId(unhex(named.name))) === named.id, false);

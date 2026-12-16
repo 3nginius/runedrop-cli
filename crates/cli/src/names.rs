@@ -101,13 +101,13 @@ pub fn clean_path(path: &str) -> String {
 
 /// `path` with ` (n)` added before the file name's extension, so `report.pdf` and 2 give
 /// `report (2).pdf`. The stem is shortened if needed to stay within `MAX_SEGMENT_BYTES`.
-fn numbered(path: &str, n: usize) -> String {
+pub fn numbered(path: &str, n: usize) -> String {
     let (folder, name) = match path.rfind('/') {
         Some(slash) => path.split_at(slash + 1),
         None => ("", path),
     };
     let suffix = format!(" ({n})");
-    let (stem, extension) = match name.rfind('.').filter(|&dot| dot > 0) {
+    let (stem, extension) = match extension_at(name) {
         Some(dot) => name.split_at(dot),
         None => (name, ""),
     };
@@ -260,6 +260,23 @@ mod tests {
         let deep = (0..20).map(|n| n.to_string()).collect::<Vec<_>>().join("/");
         assert_eq!(clean_path(&deep).split('/').count(), MAX_PATH_DEPTH);
         assert!(clean_path(&deep).ends_with("/15_16_17_18_19"));
+    }
+
+    #[test]
+    fn a_numbered_name_still_fits() {
+        assert_eq!(numbered("report.pdf", 2), "report (2).pdf");
+        assert_eq!(numbered("Work", 3), "Work (3)");
+        for name in [
+            format!("{}.pdf", "x".repeat(MAX_SEGMENT_BYTES - 4)),
+            "\u{e9}".repeat(MAX_SEGMENT_BYTES / 2),
+            format!("x.{}", "y".repeat(MAX_SEGMENT_BYTES - 2)),
+        ] {
+            assert!(fits_as_name(&name), "{name}");
+            let next = numbered(&name, 12);
+            assert!(next.len() <= MAX_SEGMENT_BYTES, "{next}");
+            assert!(fits_as_name(&next), "{next}");
+            assert!(next.contains(" (12)"), "{next}");
+        }
     }
 
     #[test]

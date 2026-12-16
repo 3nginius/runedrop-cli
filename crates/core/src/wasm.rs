@@ -569,8 +569,12 @@ impl Vault {
         lengths: &[u32],
         item_of: impl Fn(&[u8; 16]) -> [u8; ITEM_ID_LEN],
     ) -> Result<String, JsError> {
-        let total = lengths.iter().map(|&length| length as usize).sum::<usize>();
-        if names.len() != lengths.len() * 16 || total != sealed.len() {
+        // `usize` is 32 bits on wasm32, so the sums are checked: lengths that wrap around must
+        // not pass for a match and then slice out of bounds.
+        let total = lengths
+            .iter()
+            .try_fold(0usize, |sum, &length| sum.checked_add(length as usize));
+        if lengths.len().checked_mul(16) != Some(names.len()) || total != Some(sealed.len()) {
             return Err(fail(Error::InvalidLength));
         }
         let parts = lengths.iter().scan(0, |start, &length| {

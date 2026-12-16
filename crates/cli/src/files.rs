@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use crate::Error;
 use crate::api::Api;
 use crate::layout::Layout;
-use crate::names::{clean_type, fits_as_name, guess_type};
+use crate::names::{clean_type, fits_as_name, guess_type, numbered};
 use crate::net::Transport;
 use crate::random;
 use crate::receive::{self, Opened, Watch};
@@ -167,12 +167,18 @@ impl Account {
         let sealed = seal_note(&self.id, &self.inbox, random(), random(), text.as_bytes())
             .map_err(|error| Error::Local(format!("The note could not be sealed: {error}")))?;
         let id = encoding::encode(&random::<16>());
-        api.call::<_, Value>(
-            "/api/v1/notes",
-            &json!({ "id": id, "sealed": encoding::encode(&sealed) }),
-        )
-        .await?;
-        Ok(())
+        match api
+            .call::<_, Value>(
+                "/api/v1/notes",
+                &json!({ "id": id, "sealed": encoding::encode(&sealed) }),
+            )
+            .await
+        {
+            // A random id, so "exists" means an earlier attempt got through.
+            Ok(_) => Ok(()),
+            Err(error) if error.code() == Some("exists") => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -611,8 +617,9 @@ impl<'a, T: Transport> Drive<'a, T> {
     }
 
     /// A name not yet taken in `folder`, compared case-insensitively: `name` itself if free,
-    /// otherwise `name (2)`, `name (3)` and so on, before the extension. The item with id
-    /// `but` is ignored, so an item being renamed does not clash with itself.
+    /// otherwise `name (2)`, `name (3)` and so on, before the extension, with the stem shortened
+    /// so the result still fits as a name. The item with id `but` is ignored, so an item being
+    /// renamed does not clash with itself.
     fn free_name(&self, folder: &str, name: &str, but: Option<&str>) -> String {
         let (folders, files) = self.children(folder);
         let taken: HashSet<String> = folders
@@ -629,12 +636,9 @@ impl<'a, T: Transport> Drive<'a, T> {
         if !taken.contains(&name.to_lowercase()) {
             return name.to_owned();
         }
-        let (stem, extension) = match name.rfind('.').filter(|&dot| dot > 0) {
-            Some(dot) => name.split_at(dot),
-            None => (name, ""),
-        };
+        // `name` is one segment, so `numbered` sees no folder in it.
         (2..)
-            .map(|n| format!("{stem} ({n}){extension}"))
+            .map(|n| numbered(name, n))
             .find(|candidate| !taken.contains(&candidate.to_lowercase()))
             .expect("some number is free")
     }
@@ -713,12 +717,14 @@ impl<'a, T: Transport> Drive<'a, T> {
                     "{segment} cannot be a folder's name."
                 )));
             }
+            // Names are compared as `free_name` compares them, so `work` finds `Work`.
+            let folded = segment.to_lowercase();
             let (folders, files) = self.children(&at);
             if let Some(folder) = folders.iter().find(|folder| {
                 folder
                     .entry
                     .as_ref()
-                    .is_some_and(|entry| entry.name == segment)
+                    .is_some_and(|entry| entry.name.to_lowercase() == folded)
             }) {
                 at = folder.id.clone();
                 continue;
@@ -726,7 +732,7 @@ impl<'a, T: Transport> Drive<'a, T> {
             if files.iter().any(|file| {
                 file.entry
                     .as_ref()
-                    .is_some_and(|entry| entry.name.eq_ignore_ascii_case(segment))
+                    .is_some_and(|entry| entry.name.to_lowercase() == folded)
             }) {
                 return Err(Error::Local(format!(
                     "A file is called {segment} there already."
@@ -886,9 +892,10 @@ impl<'a, T: Transport> Drive<'a, T> {
         struct UnlockReply {
             url: String,
         }
+        // Counted against the plan's downloads, so never sent twice.
         let unlocked: UnlockReply = self
             .api
-            .call(
+            .call_once(
                 "/api/v1/files/unlock",
                 &json!({ "id": file.id, "auth": auth }),
             )
@@ -1208,20 +1215,29 @@ impl<'a, T: Transport> Drive<'a, T> {
         struct Made {
             expires_at: Option<i64>,
         }
-        let made: Made = self.api.call("/api/v1/shares", &body).await?;
+        // The id is 128 random bits, so "exists" means an earlier attempt of this request got
+        // through and only its answer was lost. The server counts the time from then; this
+        // estimate is at most a few seconds late.
+        let expires_at = match self.api.call::<_, Made>("/api/v1/shares", &body).await {
+            Ok(made) => made.expires_at,
+            Err(error) if error.code() == Some("exists") => {
+                expires_in.map(|seconds| crate::unix_now() + seconds)
+            }
+            Err(error) => return Err(error),
+        };
         let link = format!(
             "{}/d/{}#{}",
             server.trim_end_matches('/'),
             drawn.id,
             fragment.as_str()
         );
-        Ok((link, made.expires_at))
+        Ok((link, expires_at))
     }
 
     /// Deletes a share link. The files stay in My files.
     pub async fn unshare(&mut self, id: &str) -> Result<(), Error> {
         self.api
-            .call::<_, Value>("/api/v1/shares/delete", &json!({ "id": id }))
+            .call_once::<_, Value>("/api/v1/shares/delete", &json!({ "id": id }))
             .await?;
         self.shares.retain(|share| share.id != id);
         Ok(())
@@ -1285,14 +1301,14 @@ mod tests {
             _: Option<&str>,
             _: bytes::Bytes,
         ) -> impl Future<Output = Result<Reply, NoAnswer>> + Send {
-            std::future::ready(Err(NoAnswer("offline".to_owned())))
+            std::future::ready(Err(NoAnswer::unsent("offline")))
         }
         fn put(
             &self,
             _: &str,
             _: bytes::Bytes,
         ) -> impl Future<Output = Result<u16, NoAnswer>> + Send {
-            std::future::ready(Err(NoAnswer("offline".to_owned())))
+            std::future::ready(Err(NoAnswer::unsent("offline")))
         }
         fn get(
             &self,
@@ -1300,7 +1316,7 @@ mod tests {
             _: Option<(u64, u64)>,
             _: u64,
         ) -> impl Future<Output = Result<Reply, NoAnswer>> + Send {
-            std::future::ready(Err(NoAnswer("offline".to_owned())))
+            std::future::ready(Err(NoAnswer::unsent("offline")))
         }
     }
 

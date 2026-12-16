@@ -176,12 +176,6 @@ pub struct Sent {
     pub set: String,
 }
 
-/// The sealed entry for a new file in My files.
-pub struct Mine {
-    /// The entry sealed with the vault key, as sent when the file is created.
-    pub entry: String,
-}
-
 /// Upload progress callback. Gets the sealed bytes stored so far and the total.
 pub type Progress = Arc<dyn Fn(u64, u64) + Send + Sync>;
 
@@ -324,8 +318,7 @@ pub async fn send<T: Transport>(
             api.call::<_, Made>("/api/v1/transfers", &body).await
         }
     };
-    let mut expires_at = None;
-    match created {
+    let expires_at = match created {
         Ok(made) => {
             if made.part_size != layout.part_size || made.part_count != layout.parts {
                 delete(api, &naming.id, &drawn.owner).await;
@@ -334,13 +327,18 @@ pub async fn send<T: Transport>(
                         .to_owned(),
                 ));
             }
-            expires_at = made.expires_at;
+            made.expires_at
         }
         // The id is 128 random bits, so "exists" means this same request already reached the
-        // server and its reply was lost.
-        Err(error) if error.code() == Some("exists") => {}
+        // server and its reply was lost. The end the server set is then not known here; this
+        // estimate is at most a few seconds late.
+        Err(error) if error.code() == Some("exists") => match lifetime {
+            Lifetime::Kept => None,
+            Lifetime::Idle => Some(crate::unix_now() + IDLE_SECONDS as i64),
+            Lifetime::For(seconds) => Some(crate::unix_now() + seconds as i64),
+        },
         Err(error) => return Err(error),
-    }
+    };
 
     let finished = upload(api, &drawn, &layout, sources, &names, progress).await;
     let set = match finished {
@@ -460,7 +458,9 @@ pub async fn upload<T: Transport>(
                 done.map_err(|error| Error::Local(format!("Sending stopped: {error}")))??;
             }
         }
-        let address = addresses.take(part).expect("fetched above");
+        let address = addresses
+            .take(part)
+            .ok_or_else(|| Error::Damaged("The server gave no address for a part.".to_owned()))?;
         let api_for = api.clone();
         let (id_for, owner_for) = (id.clone(), drawn.owner.clone());
         let (sent_for, progress_for, total) =
@@ -738,9 +738,11 @@ async fn put_part<T: Transport>(
                 return Err(Error::Network(format!("storage refused a part ({status})")));
             }
             Ok(status) => last = status.to_string(),
-            Err(error) => last = error.0,
+            Err(error) => last = error.reason,
         }
-        tokio::time::sleep(backoff(attempt)).await;
+        if attempt + 1 < PART_ATTEMPTS {
+            tokio::time::sleep(backoff(attempt)).await;
+        }
     }
     Err(Error::Network(format!("a part could not be sent ({last})")))
 }
