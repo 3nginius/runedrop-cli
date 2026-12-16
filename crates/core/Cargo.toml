@@ -1,0 +1,46 @@
+[package]
+name = "runedrop-core"
+description = "Core of the RuneDrop protocol v1: key derivation, chunk encryption, the sealed manifest and account vaults. Builds natively and for WebAssembly."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/3nginius/runedrop-cli"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# wasm-bindgen bindings for the browser. Enable only when building for wasm32.
+wasm = ["dep:wasm-bindgen", "dep:js-sys"]
+
+[dependencies]
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+base64ct = { version = "1", features = ["alloc"] }
+hkdf = "0.13"
+js-sys = { version = "0.3.107", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+subtle = "2"
+wasm-bindgen = { version = "0.2.130", optional = true }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
+zeroize = "1"
+
+# Current rustc emits these WebAssembly features by default, and every supported browser has
+# them. wasm-opt rejects the module unless they are enabled explicitly.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = [
+    "-O3",
+    "--enable-bulk-memory",
+    "--enable-nontrapping-float-to-int",
+    "--enable-sign-ext",
+    "--enable-mutable-globals",
+    "--enable-multivalue",
+    "--enable-reference-types",
+]
+
+[lints]
+workspace = true

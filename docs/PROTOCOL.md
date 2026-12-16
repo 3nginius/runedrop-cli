@@ -1,0 +1,861 @@
+# RuneDrop protocol v1
+
+This is the complete description of how RuneDrop protects a transfer, and of the keys of an
+account. It is written so that a second implementation can be built from it alone;
+`scripts/verify-vectors.mjs` is such an implementation, and it reproduces the files in
+`crates/core/tests/vectors/` byte for byte.
+
+The reference implementation is `crates/core`.
+
+## Design in one paragraph
+
+A transfer is protected by one random 32-byte secret that travels in the link, after the `#`, where
+browsers keep it to themselves. Every key derives from that secret. Only symmetric cryptography is
+used: AES-256-GCM, HKDF-SHA-512, SHA-256 and Argon2id. There is no RSA, no elliptic curve and no
+lattice scheme anywhere in the path that protects files, so neither a quantum computer nor progress
+against those public-key families affects stored transfers. Nothing is negotiated: every algorithm
+and parameter is fixed by the version byte in the link.
+
+## Notation
+
+- `‖` is concatenation. Integers are big-endian.
+- `base64url` is RFC 4648 §5 without padding.
+- `KDF(ikm, label)` is HKDF-SHA-512 (RFC 5869) with no salt, 32 bytes of output, and
+  `info = "runedrop/v1/" ‖ label ‖ 0x00 ‖ id`.
+- `KDF(ikm, label, binding)` is the same with 16 other public bytes in the place of the
+  transfer's id. Each label is used with one kind of binding only.
+- `seal(key, nonce, aad, data)` is `nonce ‖ AES-256-GCM(key, nonce, aad, data)`: a 12-byte nonce,
+  the ciphertext, and the 16-byte tag.
+
+## Link
+
+```
+https://runedrop.app/d/<id>#<key>
+
+id   16 random bytes                      → <id>  = base64url(id)            22 characters
+S    32 random bytes, the link secret     → <key> = base64url(0x01 ‖ S)      44 characters
+```
+
+`0x01` is the protocol version. A client that meets another value must refuse the link; it must
+not guess. The server receives `<id>` and never `<key>`.
+
+## Keys
+
+```
+auth token = KDF(S, "auth")
+```
+
+Without a password:
+
+```
+content key = KDF(S, "content")
+meta key    = KDF(S, "meta")
+```
+
+With a password:
+
+```
+salt           = first 16 bytes of KDF(S, "password-salt")
+P              = Argon2id(password, salt)     version 0x13, 64 MiB, 3 passes, 1 lane, 32 bytes out
+password proof = KDF(S ‖ P, "password-proof")
+content key    = KDF(S ‖ P, "content+password")
+meta key       = KDF(S ‖ P, "meta+password")
+```
+
+The password is UTF-8 after Unicode normalisation to NFKC. An empty password is an error, not
+"no password".
+
+The auth token never depends on the password, so a recipient can ask the server about a transfer
+before knowing whether it has one.
+
+## What the server stores and checks
+
+```
+verifier(token) = SHA-256("runedrop/v1/verifier" ‖ 0x00 ‖ token)
+```
+
+The server stores `verifier(auth token)` and, for a protected transfer, `verifier(password proof)`.
+It compares in constant time.
+
+- It answers nothing about a transfer until the presented auth token matches.
+- For a protected transfer it issues no download address, and does not hand out the sealed
+  manifest, until the password proof matches as well.
+- It never returns anything derived from key material before those checks. A sealed manifest is
+  such a thing: whoever has it can test password guesses offline by trying to decrypt it. So there
+  is nothing public to test guesses against.
+- Wrong password proofs are counted per transfer. After five, the transfer locks for a minute,
+  then doubles the wait with each further miss, up to a day. While it is locked every proof is
+  refused, the right one included.
+
+Consequences worth stating:
+
+- A stolen database does not let anyone authenticate: a verifier is not a token.
+- A stolen database cannot be used to guess passwords either: the Argon2id salt derives from `S`,
+  which the server never had.
+- Someone who holds the link can guess passwords only by asking the server, which rate-limits.
+- Because exactly one auth token matches a stored verifier, and the content key derives from the
+  same secret, a stored object has one valid decryption. This closes the AES-GCM weakness in which
+  a crafted ciphertext decrypts to different files under different keys.
+
+## Content
+
+The files of a transfer, in manifest order, form one byte stream. It is cut into chunks of
+1 048 576 bytes; the last chunk holds the remainder. An empty stream is one empty chunk.
+
+```
+sealed chunk i = AES-256-GCM(key = content key, nonce = N(i, last), aad = empty, plaintext = chunk i)
+N(i, last)     = i as 11 bytes ‖ (0x01 if this is the final chunk, else 0x00)
+```
+
+A sealed chunk is the ciphertext followed by the 16-byte tag. The stored object is the sealed
+chunks, concatenated. A plaintext of `n` bytes is stored as `n + 16 × max(1, ⌈n / 1 048 576⌉)` bytes.
+
+This is the STREAM construction. A chunk moved to another position, a missing chunk, a stream cut
+short and anything appended after the end all fail authentication.
+
+A reader must enforce the shape as well as the tags: every chunk before the last is exactly
+1 048 592 bytes, and a final chunk with no plaintext is valid only at position 0.
+
+**Rule: a position is sealed once.** Sealing two different plaintexts under the same key and nonce
+breaks AES-GCM. A retry resends the bytes already produced. An upload that starts over is a new
+transfer with a new secret.
+
+The limit is 100 GiB of plaintext per transfer (102 400 chunks, 6400 parts). The service lets only
+transfers kept on a paid plan use it; without a plan the limit is 5 GiB. Uploads of up to 50 GiB
+send 8 sealed chunks per part (8 388 736 bytes), larger ones 16 (16 777 472 bytes), so all parts
+but the last are the same size and no upload has more than 6400 of them: storage takes ten
+thousand at most. The size is the stored size's to decide (`part_size` in
+`crates/core/src/stream.rs`), and the server names it when the upload begins.
+
+## Manifest
+
+The manifest lists the files. It is JSON:
+
+```json
+{"v":1,"files":[{"name":"notes.txt","size":5,"type":"text/plain","sha256":"…","modified":1765350000000}]}
+```
+
+- `name`: a file name, or a relative path with `/` between folders.
+- `size`: bytes. The sizes add up to the length of the content stream.
+- `type`: optional media type. Informational; never act on it.
+- `sha256`: base64url SHA-256 of the file's plaintext.
+- `modified`: optional, milliseconds since 1970.
+
+It is sealed as:
+
+```
+plaintext = length of JSON as 4 bytes ‖ JSON ‖ zero bytes up to a multiple of 256
+sealed    = nonce ‖ AES-256-GCM(key = meta key, nonce, aad = "runedrop/v1/manifest" ‖ 0x00 ‖ id, plaintext)
+```
+
+`nonce` is 12 fresh random bytes. The padding hides small differences in the number of files and
+the length of their names. The server stores the sealed manifest and cannot read it; at most
+512 KiB.
+
+A manifest comes from whoever made the link, so the reader validates it after decrypting and
+refuses the transfer if any rule is broken:
+
+- version 1; between 1 and 1000 files; total size at most 100 GiB;
+- every path at most 1024 bytes, 16 levels, 255 bytes per segment;
+- no empty segment, no `.` or `..`, no `\` or `:`, no control characters, no bidirectional
+  override characters;
+- no two names equal when compared without case;
+- media types are printable ASCII; fingerprints decode to 32 bytes.
+
+Unknown JSON fields are ignored.
+
+## Accounts
+
+An account is a convenience: it remembers the links its owner made and the downloads they took,
+on every device they log in from. An account with a password, or with a recovery code turned
+on, follows the same rule as a transfer: the server stores what it needs to recognise the
+owner and cannot read what it keeps for them. There is one exception, and it is stated here
+and on the site wherever the rule is: an account without a password and without a recovery
+code, whose vault key the service keeps so that the account opens wherever its owner signs in
+("The copy the service keeps", below). Its owner ends the exception by turning a recovery code
+on.
+
+```
+A     16 random bytes, the account id (public)     made by the browser at sign-up
+salt  16 bytes (public)                            at sign-up the one the server hands out for the address; random and new whenever the password changes
+V     32 random bytes, the vault key               made by the browser at sign-up
+R     32 random bytes, the recovery code           made by the browser when the owner turns one on, shown once
+S     32 random bytes, the installation's secret   made once by the operator; in the server's settings, never in the database
+```
+
+From the password:
+
+```
+P            = Argon2id(password, salt)     the same parameters and normalisation as for a transfer
+login proof  = KDF(P, "account-login", salt)
+password key = KDF(P, "account-password-key", salt)
+```
+
+From the recovery code:
+
+```
+recovery key = KDF(R, "account-recovery-key", A)
+```
+
+From the installation's secret, on the server and nowhere else:
+
+```
+kept key     = KDF(S, "account-kept-key", A)
+```
+
+The vault key is stored on the server wrapped, once for each way in that the account has:
+
+```
+seal(password key, nonce, "runedrop/v1/vault-key" ‖ 0x00 ‖ 0x01 ‖ A, V)     60 bytes
+seal(recovery key, nonce, "runedrop/v1/vault-key" ‖ 0x00 ‖ 0x02 ‖ A, V)     60 bytes
+seal(kept key,     nonce, "runedrop/v1/vault-key" ‖ 0x00 ‖ 0x03 ‖ A, V)     60 bytes
+```
+
+Each nonce is 12 fresh random bytes. The byte `0x01`, `0x02` or `0x03` says which secret a
+copy is for, so one cannot be passed off as another. The first copy exists while the account
+has a password, the second while a recovery code is turned on. The first two are made in the
+browser, under keys the server never has. The third is made by the server, from a `V` the
+browser hands it, and only for an account that has neither a password nor a recovery code:
+the database refuses the third copy beside either of the others (see "Without a password").
+
+**Signing up.** The server answers a request for an address's salt whether or not the address
+has an account (for one without, with a value made from the address under a key of the
+server's). The browser signs up with exactly that salt, so the answer is the same the moment
+before and the moment after the account exists, and asking tells nobody that someone signed up.
+A salt is public and needs to be nothing but different from one address to the next.
+
+**Logging in.** The browser asks for the salt of an email address, derives the login proof and
+sends it. The server stores only the verifier of the proof (the same function as for a
+transfer's tokens) and compares. It then returns `A` and the wrapped vault key, which the browser
+unwraps with the password key. The password and the password key never leave the browser, and
+the login proof says nothing about the password key. Someone who steals the server's records
+can test guesses of a password, at the cost of one Argon2id run per guess; that is the limit of
+any password, and the reason the vault can be given a second way in that is not one.
+
+**The recovery code.** It is the owner's to turn on, in the account page, and off again. With
+the vault open and the password proven once more, the browser makes `R`, wraps `V` with its key
+and has the server store that copy. Making a new code replaces the copy the same way, and the old
+code opens nothing from then on. Turning the code off deletes the copy. In all three the vault,
+its key, its name and its items stay as they are. An account without a password has none to
+prove, and proves instead that the person has just signed in: the server accepts the change
+only from a session that began in the last ten minutes. Deleting such an account takes the
+same, and so does starting its vault over.
+
+As text the code is base32 (RFC 4648: `A`–`Z`, `2`–`7`) without padding, 52 characters in
+thirteen groups of four separated by `-`. The last character carries four spare bits, which
+must be zero. Reading it back ignores case, spaces and hyphens, and takes `0` for `O` and `1`
+for `I`. It is 256 bits of randomness, so nothing slow stands in front of it.
+
+**Without a password.** An account opened through an outside sign-in (Google) has no password
+and no salt. The outside sign-in proves who is logging in; it never takes part in protecting the
+vault, and Google is given neither `V` nor anything made from it. The browser makes `A` and `V`
+after Google has said who is there. The sign-in exchange itself is outside this document.
+
+Such an account has nothing to type that would bring `V` back. So `V` is kept for it, in one
+of three places, and its owner chooses which.
+
+**The copy the service keeps.** This is how such an account starts out. The browser sends `V`
+with `A` when the account is made, and the server stores it wrapped under the kept key, the
+third copy above. A browser that is signed in to the account asks for `V`
+(`POST /api/account/vault/key`) and is given it. The account therefore opens wherever its owner
+signs in, and nothing is asked. What this costs is said plainly, here and on the
+site's privacy page:
+
+- **The service could open the vault.** Whoever has the database and `S` can unwrap `V`, read
+  the links in the vault, and through each link open the files of that transfer for as long as
+  they exist. The operator has both. The service has no function that does this: no command and
+  no page of the operator's shows a key or what a vault holds, and the server unwraps `V` only
+  to answer the account's own session. Nothing cryptographic stands in the way, and that is the
+  difference from every other kind of account.
+- **`S` has one more use.** The key of a link that somebody reports is sent to the service and
+  kept as `seal(KDF(S, "reported-link-key"), nonce, "runedrop/v1/reported-link", s)`, with `s` what
+  follows `#`, until the report is dealt with. It opens that one transfer and has nothing to do
+  with any vault.
+- **`V` travels.** It goes from the browser to the server when the account is made and back
+  whenever a browser opens the account, inside TLS, which Cloudflare ends before the server
+  does. The server has it in memory for the length of that request, never writes it unwrapped
+  and never logs it.
+- **Signing in is enough.** Whoever can sign in to the account opens its vault: through
+  Google, or by a code mailed to the account's address ("Changing or resetting the password").
+- **`S` is not in the database.** It is in the server's settings and in no backup of the
+  database, so a copy of the database alone opens no vault. If `S` is lost, the copies cannot
+  be opened by anyone, and such an account is one whose key is in no browser (below).
+
+The copy is bound to the account by `A` in the kept key and in the associated data. That it is
+the key of the vault the account has now is kept by the database: every statement that gives
+the account another vault replaces or deletes the copy with it.
+
+An installation without `S` keeps no key. Its accounts without a password are made and stay as
+described under "A key in the browser only".
+
+**Sealing the account: a recovery code.** Turning a recovery code on stores the copy wrapped by
+`R` and deletes the service's copy, in one statement. From then on the server has only what
+`R` opens, as for any account with a recovery code. The vault opens with the code, and in a
+browser its owner lets remember the key (below). Two limits are stated with it:
+
+- `V` is not replaced. The service had it until that moment, and a copy of the database made
+  before then still holds the wrapped copy until that backup has aged out.
+- So sealing protects against whoever comes to the server afterwards, and against an operator
+  who kept nothing. It does not take `V` back from someone who already unwrapped it.
+
+Turning the code off again, where the installation keeps keys, is the reverse and also one
+statement (`POST /api/account/vault/entrust`): the browser hands `V` over, the server stores
+its own copy and deletes the one wrapped by `R`. The page says so beside the button. A
+recovery code and a copy kept by the service never exist together.
+
+**A key in the browser only.** An account has `V` nowhere on the server when it was made
+before the service kept keys, when the installation has no `S`, or when the operator turned its
+recovery code off at its owner's request. The browser then keeps `V` itself, one entry for each
+account:
+
+```
+localStorage["runedrop.device." ‖ A as text] = {"id": A, "vault": the vault's name, "vaultKey": V}
+```
+
+- **While no recovery code is on and the service keeps no copy,** the key is kept without
+  asking, and logging out leaves it where it is: it is the only key there is. A browser that
+  cannot store it (private browsing, storage switched off) holds it per tab as for every
+  account, and the page says that it will be lost.
+- **With a recovery code on,** keeping it is the person's choice ("Remember this device").
+  On the screen that asks for the code the box is ticked unless they untick it. The browser
+  in which the code was turned on goes on keeping what it kept until then: the key, if it had
+  the only one, and nothing, if the service kept it. Logging out removes it.
+- **While the service keeps the copy,** nothing of the key is stored in the browser, and an
+  entry from before is removed when the account is next opened there.
+
+Only for an account without a password, only on the account page, and only under the account
+and the vault it was the key of: an entry whose vault is no longer the account's is removed when
+the account is next opened in that browser. Deleting the account removes it, as does giving the
+account a password. It is `V` in the clear, in that browser's storage for this site, so anyone
+who can read that browser's storage can open the vault. An entry from before, under
+`localStorage["runedrop.device"]`, is moved to its account's place when the page first looks.
+
+From a browser that has the key, the owner of such an account can leave it with the service
+(`POST /api/account/vault/entrust`), where the installation keeps keys. It is done when they
+press the button that says so and never otherwise. The server takes it only from a session
+that began in the last ten minutes, only if the key opens an item the vault holds, and tells
+the account's address by mail.
+
+**What a browser notes about a kept key.** A browser in which such an account was opened notes
+that it is signed in there, and nothing else:
+
+```
+localStorage["runedrop.signed-in"] = A as text
+```
+
+The page that sends files reads the note, and only if it is there asks the server who is
+signed in and for `V`, so that a link made in a new tab is saved to the account. A browser
+without the note asks the server nothing about accounts, and the page that downloads never
+asks. Logging out removes the note, and so does finding that it no longer holds.
+
+What those two pages offer (an account to a visitor, a plan to an account without one) they
+read from a second note, which the account page and My files write when they learn the plan,
+for any account, and logging out removes: `localStorage["runedrop.member"]`, one of `paid`,
+`free` or `member`. It names no account and is never sent.
+
+**A browser without the key.** A browser that is signed in to an account without a password,
+where the service keeps no copy and no recovery code would bring the key, cannot open the vault
+and neither can anyone else who does not hold the first browser. Nothing is asked of it. The
+page shows who is signed in and what the server knows of the account (its plan), says where
+what the account remembers is, and seals nothing into the vault: a link made in that browser
+is not kept by the account. Leaving the key with the service from the browser that has it, or
+turning a recovery code on there and entering it here, is what brings the vault to this one.
+
+Where the service does keep the copy and only did not answer, the page says that, offers to
+ask again, and does not offer to start over: nothing is lost.
+
+**Starting over.** Such a browser can also have the vault started over, when its owner says so
+there and never otherwise: the server gives the account a
+new name for an empty vault, deletes the items of the old one and the recovery copy if there
+was one, and the browser makes a new `V`. Where the installation keeps keys the browser sends
+the new `V` along and the server keeps it, as for a new account; elsewhere the browser keeps
+it. Every other browser's key is for the vault that is gone and opens nothing. The files that
+were sent are not touched. An account with a password starts over through a reset of the
+password, below.
+
+**The vault's name.** The server names the vault an account has: 16 random bytes, made by the
+server when the account is made and again whenever its vault is started over, and at no other
+time. A new password, a recovery code turned on, replaced or turned off, and a key left with
+the service leave it as it is.
+A browser keeps the name next to the key it opened and sends it along with whatever it stores;
+the server refuses what was made for a vault the account no longer has. The name says nothing
+about `V` or `R`. (An account made while every account had a recovery code keeps the name it had
+then, the first 16 bytes of `SHA-256("runedrop/v1/vault-mark" ‖ 0x00 ‖ A ‖ the copy of V wrapped
+by R)`, so that a browser which kept its key still knows it.)
+
+**Changing or resetting the password.** A change makes a new salt, a new login proof and a new
+password key, and wraps `V` again. A reset by email does the same for the login, and can wrap
+`V` again only if the browser can get at `V`: through the recovery code, if one is on and the
+owner has it, because it is the browser that keeps the key of an account without a password,
+or because the service keeps the key of such an account and hands it over. Otherwise the old
+vault cannot be opened by anyone, and the account starts over: a new
+`V` under a new name for the same account id `A`, with no recovery code, and the server deletes
+the items sealed under the old key. The page says so before the password is set, and asks
+nothing it does not need: the emailed code is entered first, and only then does the browser
+learn whether the account has a recovery code. For an account with a password or a recovery
+code the emailed code is no part of any key. It only
+makes the server say which vault the account has, hand over the copy of `V` wrapped by `R` if
+there is one, which is useless without `R`, and accept the new login proof.
+
+For an account whose key the service keeps, the emailed code is a way to sign in, and signing
+in is what opens such an account: the server answers the code with `V` itself. Whoever reads
+the mail of the account's address can therefore open its vault, as whoever signs in through
+Google can. Setting the password ends that: the browser wraps `V` under the password key, and
+the server deletes its own copy in the statement that stores the new one. An account with a
+password has no copy kept by the service, whichever way it came by the password.
+
+### Vault items
+
+```
+item key    = KDF(V, "vault-item", A)
+id key      = KDF(V, "vault-item-id", A)
+item id     = the first 16 bytes of KDF(id key, "vault-item-name", name)     for a thing with a public name
+            = the first 16 bytes of KDF(id key, "vault-item-place", place)   for a place of the account's own
+padded      = length (4 bytes) ‖ data ‖ zero bytes up to a multiple of 256
+sealed item = seal(item key, nonce, "runedrop/v1/vault-item" ‖ 0x00 ‖ A ‖ item id, padded)
+```
+
+An item id is 16 bytes; the nonce is 12 fresh random bytes, new each time an item is saved.
+`data` is at most 16 KiB. What an item holds (a link and its key, the fingerprint of a
+downloaded file) is the browser's business; the server is given bytes whose size is rounded up
+and whose kind it cannot tell. An item is bound to its account and to its own id, so the server
+cannot put one in another's place.
+
+**Where an item is stored.** An item about something that has a public name of its own, such as
+a transfer's id (16 bytes), is stored under the id made from that name as above. The same thing
+always lands in the same place, so saving it again replaces it, and only the holder of `V` can
+tell which place that is. The server sees every item id next to the account it belongs to and
+sees every transfer id when the transfer is made; were the two equal, its records would say
+which account made which transfer, which the rest of the design goes out of its way to avoid.
+(One kind of transfer is the stated exception: a transfer kept on a paid plan is made by the
+account and recorded as the account's, because it is counted against the plan. See "Transfers
+that are kept" below.)
+
+An item that is one of the account's own fixed places, such as one part of a list it keeps, is
+stored under the id made from the place's 16 bytes, under a label of its own. A public name is
+picked by whoever made the thing it names (a transfer's id by its sender). With the two labels
+apart, no choice of name puts an item where a place is, or the other way round.
+
+Every item stored so far is one or the other, and the browser refuses to store one that does
+not say where it belongs. An item about nothing with a name or a place would get 16 random
+bytes.
+
+**What an item holds.** `data` is UTF-8 JSON with a version `v` and a `kind`. Three kinds exist
+so far. The first is a transfer its sender wants to find again:
+
+```
+{"v": 1, "kind": "sent",
+ "id": "<transfer id>", "key": "<the part of the link after #>", "owner": "<owner token>",
+ "created": <seconds since 1970>, "expires": <seconds since 1970>,
+ "names": ["<the first three file names>"], "count": <files>, "bytes": <plaintext bytes>,
+ "password": <true if the transfer has one>,
+ "kept": <true if the transfer is kept on a plan; otherwise left out>,
+ "idle": <true if the transfer lasts while it is downloaded; otherwise left out>,
+ "set": "<one fingerprint for all the files together, base64url>"}
+```
+
+It is stored under the item id made from the transfer's id. `id` and `key` together are the
+link, and `owner` is the right to delete the transfer: this is the one place outside the
+sender's own screen where a link's key is written down, and it is written sealed. The
+transfer's password, if it has one, is not kept.
+
+`set` lets the sender be told, before anything is uploaded, that the account still has a
+working link to exactly the files chosen. It is
+
+```
+SHA-256( "runedrop/files/1" || 0x00 || entry(1) || entry(2) || ... )
+entry = size as 8 bytes, big-endian || the file's SHA-256 (32 bytes)
+```
+
+over the transfer's files, the entries sorted by fingerprint and then by size. Names, types,
+dates and the order the files were picked in play no part: the same files are the same set. The
+fingerprints are the ones the manifest carries. `set` exists only inside the sealed item, so the
+server never holds it, and items made before it was kept have none. A browser reads the chosen
+files to compare only when the account remembers a transfer of as many files and as many bytes
+whose link has ten minutes or more to run (or lasts while it is downloaded), and offers the link only after the server has
+answered that it still opens (asked as any holder of the link would ask, without the session
+cookie).
+
+A reader ignores items whose `kind` or `v` it does not know and never shows an item that does
+not open. It also leaves out a sent transfer that is not stored where its `id` puts it, one whose
+fields are not of the shape above, and a second item about a transfer it has already listed:
+what the vault holds was sealed by a page of ours, and is still checked like anything that
+arrives from outside. A sent transfer is dropped from the vault once it has expired, judged by
+the server's clock.
+
+**Transfers that last while they are downloaded.** For one with `"idle": true`, `expires` is
+only the end it had when it was made: each download moves it to ten days later, and only the
+server sees downloads. A page that lists the account's links asks the server where the ends are
+now (`POST /api/transfers/ends`, with each owner token and without the session), shows those,
+and drops an item only once the server no longer lists its transfer. Without an answer nothing
+is dropped, and the page says how such a link ends instead of when.
+
+**Transfers that are kept.** An account on a paid plan can make a transfer that does not expire.
+Nothing about its keys, its content or its manifest differs from any other transfer; what
+differs is on the server, which stores it apart from the transfers that expire, records which
+account keeps it, and counts its size and its downloads against that account's plan. Its item
+in the vault has `"kept": true`, and its `expires` is 16725225600 (the year 2500): a page from
+before there were plans reads that as a link that works for a very long time, shows it, and
+does not drop it. A page that knows of plans drops such an item when the server, asked after
+the vault was read, no longer lists the transfer among those the account keeps.
+
+The other two kinds keep the list of files the account's browsers have downloaded, so that a
+person is told before fetching the same file twice. One is a part of the list, the other the
+note that the list was forgotten:
+
+```
+{"v": 1, "kind": "had", "part": <0 to 15>,
+ "files": {"<SHA-256 of a file, base64url>": <when it was last downloaded, seconds since 1970>}}
+
+{"v": 1, "kind": "forgot", "cleared": <seconds since 1970>}
+```
+
+A file is listed in the part that the first four bits of its fingerprint name, and a part holds
+256 files at most. Part `n` is stored in the place `"downloads"` in ASCII, zero-filled to 15
+bytes, then the byte `n`; the note is stored in the place that ends in the byte 255. The list
+holds fingerprints and dates and nothing else: no names, no links, not which transfer a file
+came in. Files under 64 KiB are not listed, and the list holds 2000 at most, the newest.
+
+Every time in the list is by the server's clock, which a browser learns when it opens a
+transfer (`now` in the answer) and when it lists the vault. A browser's own clock is not asked,
+so one that is wrong cannot muddle a list shared between devices. A time later than the
+server's clock says it is now (five minutes are allowed for) is taken for that moment. Times
+are whole seconds, and a download page counts on from the second the server named, rounding
+down, so the time it notes is never later than the server's own and at most two seconds
+behind it.
+
+The note is how forgetting reaches every browser. A reader drops every file downloaded at or
+before `cleared`, also from a part that still lists it, and a browser drops such files from its
+own list when it next opens the vault. So a browser that has yet to hear of the forgetting does
+not bring the files back, and neither does a part that another browser stores at the same
+moment: the note is in a place of its own, which only a forgetting writes. Nothing fetched
+before a forgetting outlives it; a file fetched within two seconds after one may go with it. It is written first
+and the parts are removed after it; it names a moment at or after every time the list holds,
+and never an earlier one than the note before it.
+
+A browser keeps its own list in its own storage. The two are brought together when the vault
+is opened on the account screen, and at no other time: every file either knows, at the later
+of its times, without what the account forgot. Only parts that differ are stored, and empty
+ones removed. A download page reads the browser's list and speaks to nobody about any account,
+and nothing done on it changes what the account holds: its button that wipes the list wipes the
+browser's, and the account's is forgotten on the account screen, where the vault is open. What
+the account's list holds beyond what was downloaded in a browser is kept there apart; it is
+removed on logging out, and by itself thirty days after the two were last brought together.
+
+A reader of these two kinds leaves out a part that is not stored in its place, a second item
+for a part it has read, a file listed in a part its fingerprint does not name, and whatever is
+not a fingerprint or not a time.
+
+**Where the vault key is while signed in.** The worker that derived or unwrapped `V` hands it to
+the page, which keeps it in the tab's session storage, with the vault's name and the time a page
+last had it in use, and nowhere else. It stays there no longer than it is used:
+
+- logging out removes it, in every tab of the browser at once;
+- leaving the site or closing the tab removes it;
+- following a link from one page of the site to another hands it on, so that a file sent after
+  logging in can be remembered: the page being left marks the key with the time, and the next
+  page takes it up. Every page of the site does. A key not taken up within a minute is of no
+  further use, so a tab that went somewhere else after all does not keep it;
+- reloading the page hands it on in the same way, to the page that comes back, unless the
+  account has *lock on reload* turned on (`POST /api/account/settings`). That is the owner's
+  choice, off unless turned on; with it on, a reload removes the key as closing the tab does.
+  The key carries the setting from page to page, and every page that asks who is signed in
+  learns it afresh. A page being left often cannot tell a reload from going elsewhere: browsers
+  say nothing to it of the reload button, of an address typed in or of the tab closing. Then
+  the key is handed on *for a reload only*: the next page takes it up only if the browser says
+  (`PerformanceNavigationTiming.type`) that it was itself reloaded, and removes it otherwise.
+  So an address typed in, or a way back to the site, finds no key. A browser that reopens a
+  closed tab within that minute may count it as reloaded;
+- a page takes up only a key that the page before it handed on, or one it is given itself (by
+  the password, the recovery code or the service). A key that a page finds in the tab's storage
+  without having been handed it is removed unread: a browser can put back a copy of that storage
+  from before the key was removed (Firefox does when a tab comes back from another site to a
+  page sent with `Cross-Origin-Opener-Policy`, as every page of the site is), and a tab the
+  browser brings back after a crash has its session storage too. A page the browser shows again
+  from its cache is held to the same rule;
+- a page can sleep for hours in a frozen tab. So the key also runs out on its own, 30 minutes
+  after a page of the site last had it in use, and a page that wakes to find it gone locks what
+  it shows.
+
+A page cannot always tell where its tab is going. It knows of a click on a link to the site,
+and browsers that announce navigations say the rest; where neither speaks (an address typed in,
+a bookmark), the key is given up, unless what comes next is the same page reloaded (above).
+
+Handing the key on over a reload adds little to what the tab already holds: the key is in the
+tab's session storage the whole time a page of the site is open, for any script of the origin to
+read. What locking on reload gives is a way to lock the vault without closing the tab, and a
+tab that never stays open across a reload for those who would rather type their password again.
+
+Another tab of the same browser is signed in (the session is a cookie) but has to be given the
+password, or the recovery code if one is on, before it can read the vault. So does a tab whose
+key is for a vault the account no longer has. (For an account without a password, the key the
+service keeps, or the one the browser keeps, opens the vault in a new tab without anything
+being typed. A key the service keeps is held by the tab under the same rules, and asked for
+again when a page needs it again.) The password itself, the password key and the login proof
+never leave the worker.
+
+### My files
+
+An account on a paid plan keeps its own files in My files. They are private: no link that
+anyone else could use opens them, and the server hands them only to the account that keeps
+them. Names, folders and what the files hold stay with the account's keys.
+
+**A file** is a transfer of exactly that one file, made the way a kept transfer is (with the
+session, counted against the plan, stored apart from what expires), with its own random id and
+secret `S`. Its keys, its content and its manifest are those of any transfer; the manifest lists
+the one file under the name it had when it was uploaded, without a folder. The server records
+the transfer as private when it is made, and that never changes:
+
+- to every request made the way a recipient makes one (`open`, `unlock`, `piece`) a private
+  transfer is one that does not exist, whatever token comes with it. Its link, were it ever
+  written out, opens nothing;
+- it hands the manifest and a download address to a request that carries both the session of
+  the account that keeps the file and the file's auth token: the session says who asks, the
+  token that the asking browser holds the key;
+- each download is counted against the plan's downloads, as a kept transfer's is.
+
+**Its entry.** What the account knows of a file is sealed as a vault item, under the item id
+made from the file's id ("a thing with a public name"), and stored beside the file's record,
+not in the vault's list:
+
+```
+{"v": 1, "kind": "file",
+ "key": "<the part of the file's link after #>",
+ "name": "<its name in My files>", "folder": "<the id of its folder; empty at the top>",
+ "type": "<media type; empty if none>", "modified": <milliseconds since 1970; 0 if unknown>,
+ "size": <plaintext bytes>,
+ "set": "<its fingerprint, made as `set` is for one file; left out until it is uploaded>"}
+```
+
+`data` is at most 1 KiB here. The server gives the sealed bytes back with the list of files and
+replaces them when the file is renamed or moved; the item's binding to the file's id keeps it from
+putting one file's entry on another. An upload that is not finished has an entry without `set`.
+
+**A folder** is a vault item too, stored in a list of the account's folders under 16 random bytes
+that are the folder's id:
+
+```
+{"v": 1, "kind": "folder", "name": "<its name>", "parent": "<the id of the folder it is in; empty at the top>",
+ "trashed": <seconds since 1970, when it was put in the Trash; left out when it is not there>}
+```
+
+The server sees how many folders there are, not their names, nor which file or folder is in
+which: that is said only inside the sealed items. A reader places a folder whose parent is
+missing, or whose parents lead round in a circle, at the top, and a file whose folder is missing
+at the top too.
+
+**The Trash.** Putting a file in the Trash tells the server the moment, and taking it out tells it
+to forget that moment; thirty days after it, the server deletes the file as its owner would.
+Until then the file counts toward the plan's storage. A folder put in the Trash takes along
+every file and folder in it, at the same moment, and its item records the moment. The server
+does not know which files went together; the entries say.
+
+**Sharing files.** A share link lets whoever holds it download one file of My files, or several,
+until the link ends, and the files themselves stay private. It looks like a transfer's link:
+
+```
+https://runedrop.app/d/<share id>#<base64url(0x01 ‖ T)>
+
+share id   16 random bytes
+T          32 random bytes, the share's own secret
+```
+
+Its keys are those of a transfer with id `share id`, secret `T` and the password, if one is set.
+The server stores of it what it stores of a transfer: the verifiers of its auth token and of
+its password proof, a sealed manifest, a download limit, an end, and which files it opens, in
+order. Its manifest lists each file's own manifest entry, under the name the link gives it, and
+carries each file's content key. A link to one file has the key beside the list:
+
+```json
+{"v":1,"files":[{"name":"report.pdf","size":5,"sha256":"…"}],"key":"<the file's content key, base64url>"}
+```
+
+A link to several files (at most 1000, and 100 GiB in all, as for a transfer) has one in every
+file, and none beside the list. A name may be a path, when a folder was shared: each file of it,
+under the folder's name and the folders between.
+
+```json
+{"v":1,"files":[{"name":"Holiday/map.pdf","size":5,"sha256":"…","key":"…"},{"name":"notes.txt","size":9,"sha256":"…","key":"…"}]}
+```
+
+The manifest is sealed under the share's meta key as any manifest is, and a reader refuses one
+that mixes the two forms, or has a key that is not 32 bytes in base64url. A reader that finds
+`key` beside the list decrypts the content with it instead of the content key it derived. One
+that finds a key in every file reads each file from an object of its own: file `i` is the whole
+content stream of the `i`-th object the server names, decrypted with that file's key, so its
+chunks are numbered from 0 and its last chunk is marked as last. A file with no bytes is still
+one sealed chunk, and is read and checked. The files' content, in the manifest's order, is the
+content stream of the link.
+
+So the holder of a share link can read those files and nothing else: not a file's secret `S`,
+not its entry, not another file. The server cannot read or replace the keys, which are sealed
+under `T`, nor change which object holds which file without the reader noticing, since each
+object decrypts only under its own key and then must match its file's size and fingerprint. One
+property stated above changes in scope: a stored object has one valid decryption for each link
+that opens it, rather than for the object, since the key of a share link comes from the account
+that made it.
+
+The server answers a recipient's requests about a share id as it does for a transfer, with the
+share's own tokens, password lock and download limit. For a link to several files it tells each
+object's stored size, in the manifest's order, and hands out an address for each at once. A
+download is counted once against the share's limit, and as the bytes of all its objects against
+the plan's downloads. A share link stops opening when its owner stops it (the server deletes
+it), when it ends or its downloads are used up, when any file it opens is put in the Trash or
+deleted, when any is blocked, and when what the plan keeps is on hold. An address it handed out
+before keeps working until it runs out, at most 24 hours later.
+
+The account keeps a note of each link it made, so that its owner can copy the link again:
+
+```
+{"v": 1, "kind": "share", "key": "<the part of the share link after #>"}
+```
+
+sealed as a vault item under the item id made from the share id, and stored beside the share.
+The share's password is not kept.
+
+**What the server learns** of My files: how many files there are, the stored size of each and
+when it was uploaded, put in the Trash and downloaded; how many folders; which file each share
+link opens, its limits and when it is used. Not names, not types, not which folder holds what,
+and not what any file holds. An account whose vault key the service keeps is the stated
+exception (see "The copy the service keeps"): the service could open its entries, and so its
+names, as it could its vault.
+
+**When a vault starts over**, what was sealed under the old key can no longer be opened. The
+server removes the folders and the entries and notes. The files themselves stay, counted
+against the plan, listed by size and date for their owner to delete; their keys are gone with
+the old vault, and a share link already handed out keeps working for whoever holds it until it
+is stopped.
+
+### API keys
+
+An account on a paid plan, or with credit, may give programs keys of their own (API v1,
+documented at runedrop.app/developers). A program does what the site does, with the same core
+and the same rule: it encrypts and decrypts, and the server stores what it cannot read. A key is made in the owner's browser,
+which has the vault open, and it is shown there once.
+
+```
+K      16 random bytes, the key's id (public)       the server finds the key by it
+Ks     32 random bytes, the key's secret            only in the program
+check  the first 4 bytes of SHA-256("runedrop/v1/api-key" ‖ 0x00 ‖ K ‖ Ks)
+text   "rdk_" ‖ base64url(K ‖ Ks ‖ check)            74 characters, what the owner copies
+
+auth token   = KDF(Ks, "api-key-auth", K)            sent with every request; the server keeps its verifier
+wrapping key = KDF(Ks, "api-key-wrap", K)            never sent
+```
+
+The check catches a key that was mistyped or cut short before anything is sent. The prefix lets
+programs that look for leaked secrets recognise one. A program sends `K` and the auth token,
+never the text: the text holds `Ks`, from which the wrapping key comes.
+
+A key that may read My files is given the vault key, wrapped by the browser that made it:
+
+```
+seal(wrapping key, nonce, "runedrop/v1/vault-key" ‖ 0x00 ‖ 0x04 ‖ A, V)      60 bytes
+```
+
+A key that may only send is given no copy, and cannot read the vault.
+
+**The inbox.** A program leaves the account a note of each link it sends, so that the link is
+listed with the others on the account's pages. It seals the note to the vault's inbox, an X25519
+key pair made from the vault key:
+
+```
+inbox secret = KDF(V, "vault-inbox", A)                                   clamped as X25519 does
+inbox        = X25519(inbox secret, 9)                                    the public key
+sealed inbox = seal(wrapping key, nonce, "runedrop/v1/api-key-inbox" ‖ 0x00 ‖ A ‖ K, inbox)    60 bytes
+```
+
+Every key carries the sealed inbox, which the browser made with it. The program opens it with
+its wrapping key, so it knows the inbox is the account's own: the server cannot give it another
+key to read the notes with. For each note it draws a fresh X25519 secret `e`:
+
+```
+E           = X25519(e, 9)
+note key    = KDF(X25519(e, inbox) ‖ E ‖ inbox, "inbox-note", A)
+padded      = length (4 bytes) ‖ note ‖ zero bytes up to a multiple of 256
+sealed note = E ‖ seal(note key, nonce, "runedrop/v1/inbox-note" ‖ 0x00 ‖ A, padded)
+```
+
+A shared secret of all zero bytes is refused, on both sides. The note is at most 16 KiB, like an
+item. It holds exactly what the site seals into the vault for a link it sent:
+
+```
+{"v": 1, "kind": "sent", "id": "<transfer id>", "key": "<the part of the link after #>",
+ "owner": "<the owner token>", "created": <seconds since 1970>,
+ "expires": <seconds since 1970; 16725225600 for a link that is kept>,
+ "names": ["<up to three file names, 120 characters each>"], "count": <files>,
+ "bytes": <plaintext bytes>, "password": <true or false>,
+ "kept": true,                  only for a kept link
+ "idle": true,                  only for a link that lasts while it is downloaded
+ "set": "<the files' fingerprint as a set, base64url>"}
+```
+
+The command-line program (`crates/cli`) writes the same note for every link it sends, unless
+told not to (`--no-note`).
+
+The browser opens the notes when it opens the vault, seals each as the vault item of that
+transfer (as if it had sent the link itself), and deletes the note. A note is checked as a vault
+item is: one that does not open, or holds anything but a sent link, is deleted and filed nowhere.
+Only the vault key opens a note: not the program that left it, and not the server.
+
+**What the server keeps** of a key: `K`, the verifier of its auth token, the name its owner gave
+it, what it may do, when it was made and last used (to the minute), until when it works, and
+the two sealed values. A key cannot open what another key was given (the wrapping key is the
+key's own and binds `A`), and no key can make, see or revoke keys.
+
+**A key stops** when its owner revokes it, when its time is up, and when a password is set with
+a code from the mail or the vault starts over: whoever got into the account may have made one,
+and what the key carries is of a vault the account may no longer have. The notes go with a vault
+that starts over: nothing opens them any more. While the account has no plan or credit its keys
+rest, and work again when it has one.
+
+## Test vectors
+
+`crates/core/tests/vectors/v1.json` holds, for fixed inputs: every derived key and verifier, the
+intermediate Argon2id salt and output, sealed chunks, hashes of sealed streams at the chunk
+boundaries, and sealed manifests. Byte `i` of every test plaintext is `i mod 251`.
+`v1-account.json` holds the same for accounts: the Argon2id output, login proof, verifier and
+password key for a password, a recovery code as text and its key, both wrapped copies of the
+vault key, sealed items, and the item ids made from names. Under `by_service` it holds an
+installation's secret as bytes and as the text the settings take, the kept key made from it,
+and the copy of the vault key wrapped under that. `v1-api-key.json` holds API keys: the text
+and its check, the auth token and its verifier, the wrapping key, the vault key and the inbox
+sealed for the key, the inbox's key pair, and notes sealed with fixed ephemeral secrets.
+
+```sh
+cargo test -p runedrop-core                       # the Rust core against the vectors
+node scripts/verify-vectors.mjs --no-wasm        # an independent implementation in JavaScript
+npm run wasm && node scripts/verify-vectors.mjs   # the same, and the browser build of the core
+```
+
+No answer in these files may change for v1. A change means links already handed out would stop
+opening, or people could no longer open their vaults. Answers for something new may be added.
+
+## What this does not protect against
+
+- **The page itself.** The code that does all of the above is delivered by the RuneDrop server.
+  Whoever controls that delivery could serve code that leaks keys. A strict content-security
+  policy, no third-party scripts and integrity hashes narrow this; they do not remove it.
+- **The link.** Anyone who gets the link gets the files, unless a password is set and sent by
+  another route. A password is only as strong as it is hard to guess.
+- **Sizes and timing.** The server sees how much data a transfer holds, when it was made and when
+  it was fetched.
+- **The devices at each end.** Malware on the sender's or recipient's machine sees the files.
+- **Being locked out by someone who has the link.** The lock on wrong passwords cannot tell a
+  guesser from the real recipient, so a person who holds the link but not the password can keep a
+  protected transfer locked by guessing wrong. They learn nothing and get nothing; the recipient
+  waits. The alternative, no lock, would let that same person guess without limit.
+- **What the server can still do to a vault.** For an account with a password or a recovery
+  code it cannot read an item or make one up. It can withhold items, or hand back an older copy
+  of one that was since changed or deleted.
+- **The service itself, for an account whose key it keeps.** An account without a password and
+  without a recovery code has its vault key with the service. Whoever holds the database and
+  the installation's secret can read that vault and make items for it, and each link in it
+  opens the files of its transfer. So can whoever signs in as the account, or reads the mail of
+  its address. A recovery code turned on, or a password set, ends this from then on; it does
+  not take the key back from someone who had it before.
+- **A lost password, with no recovery code turned on or with the code lost too.** Nobody else
+  holds a way into the vault, RuneDrop included. For an account that signs in with Google, has
+  no recovery code and has not left its key with the service, the same goes for losing the one
+  browser that keeps the key, or that browser's stored data. The links themselves keep working
+  for whoever has them.

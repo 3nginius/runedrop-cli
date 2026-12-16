@@ -1,0 +1,468 @@
+// Checks protocol v1 against the test vectors without using the Rust code.
+//
+// Part 1 implements the protocol again from docs/PROTOCOL.md with Node's own HKDF, Argon2id and
+// X25519, and WebCrypto's AES-GCM, the API browsers use for bulk encryption. It has to reproduce
+// crates/core/tests/vectors/v1.json (transfers), v1-account.json (accounts) and v1-api-key.json
+// (API keys) byte for byte.
+//
+// Part 2 loads the WebAssembly build of the Rust core and runs it against the same files, so the
+// code that ships to browsers is tested too.
+//
+//   node scripts/verify-vectors.mjs --no-wasm        part 1 only
+//   npm run wasm && node scripts/verify-vectors.mjs   both parts
+
+import { readFileSync } from 'node:fs';
+import { argon2Sync, createHash, createPrivateKey, createPublicKey, diffieHellman, hkdfSync, webcrypto } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const vectors = JSON.parse(readFileSync(`${root}crates/core/tests/vectors/v1.json`, 'utf8'));
+const { subtle } = webcrypto;
+
+const CHUNK = 1 << 20;
+const TAG = 16;
+const hex = (bytes) => Buffer.from(bytes).toString('hex');
+const unhex = (text) => new Uint8Array(Buffer.from(text, 'hex'));
+const b64url = (bytes) => Buffer.from(bytes).toString('base64url');
+const concat = (...parts) => new Uint8Array(Buffer.concat(parts.map((p) => Buffer.from(p))));
+const pattern = (length) => Uint8Array.from({ length }, (_, i) => i % 251);
+const sha256 = (...parts) => createHash('sha256').update(concat(...parts)).digest();
+
+let checks = 0;
+const failures = [];
+function same(what, actual, expected) {
+  checks += 1;
+  if (actual !== expected) failures.push(`${what}\n    expected ${expected}\n    actual   ${actual}`);
+}
+
+// ---------------------------------------------------------------- protocol v1 in JavaScript
+
+const kdf = (ikm, label, id) =>
+  new Uint8Array(hkdfSync('sha512', ikm, new Uint8Array(0), concat(Buffer.from(`runedrop/v1/${label}`), [0], id), 32));
+
+const stretch = (password, salt) =>
+  new Uint8Array(argon2Sync('argon2id', { message: Buffer.from(password, 'utf8'), nonce: salt, memory: 64 * 1024, passes: 3, parallelism: 1, tagLength: 32 }));
+
+const verifier = (token) => sha256(Buffer.from('runedrop/v1/verifier\0'), token);
+
+function chunkNonce(index, last) {
+  const nonce = new Uint8Array(12);
+  new DataView(nonce.buffer).setBigUint64(3, BigInt(index));
+  nonce[11] = last ? 1 : 0;
+  return nonce;
+}
+
+const aesKey = (raw) => subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+const aesSeal = async (key, iv, data, additionalData = new Uint8Array(0)) =>
+  new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData, tagLength: 128 }, key, data));
+
+async function sealStream(key, plaintext) {
+  const count = Math.max(1, Math.ceil(plaintext.length / CHUNK));
+  const parts = [];
+  for (let i = 0; i < count; i += 1) {
+    parts.push(await aesSeal(key, chunkNonce(i, i === count - 1), plaintext.subarray(i * CHUNK, (i + 1) * CHUNK)));
+  }
+  return concat(...parts);
+}
+
+async function sealManifest(metaKey, id, nonce, json) {
+  const body = Buffer.from(json, 'utf8');
+  const padded = new Uint8Array(Math.ceil((4 + body.length) / 256) * 256);
+  new DataView(padded.buffer).setUint32(0, body.length);
+  padded.set(body, 4);
+  const aad = concat(Buffer.from('runedrop/v1/manifest\0'), id);
+  return concat(nonce, await aesSeal(await aesKey(metaKey), nonce, padded, aad));
+}
+
+function deriveTransfer(id, secret, password) {
+  const auth = kdf(secret, 'auth', id);
+  if (password === null) {
+    return { auth, content: kdf(secret, 'content', id), meta: kdf(secret, 'meta', id), salt: null, stretched: null, proof: null };
+  }
+  const salt = kdf(secret, 'password-salt', id).subarray(0, 16);
+  const stretched = stretch(password.normalize('NFKC'), salt);
+  const ikm = concat(secret, stretched);
+  return { auth, salt, stretched, proof: kdf(ikm, 'password-proof', id), content: kdf(ikm, 'content+password', id), meta: kdf(ikm, 'meta+password', id) };
+}
+
+// ---------------------------------------------------------------- part 1: independent implementation
+
+same('protocol version', vectors.protocol, 1);
+const derived = vectors.transfers.map((t) => deriveTransfer(unhex(t.id), unhex(t.secret), t.password));
+
+vectors.transfers.forEach((t, n) => {
+  const d = derived[n];
+  const at = `independent / ${t.name} /`;
+  if (t.password !== null) same(`${at} NFKC`, t.password.normalize('NFKC'), t.password_nfkc);
+  same(`${at} link id`, b64url(unhex(t.id)), t.link_id);
+  same(`${at} link key`, b64url(concat([vectors.protocol], unhex(t.secret))), t.link_key);
+  same(`${at} auth token`, hex(d.auth), t.auth_token);
+  same(`${at} auth verifier`, hex(verifier(d.auth)), t.auth_verifier);
+  same(`${at} password salt`, d.salt && hex(d.salt), t.password_salt);
+  same(`${at} Argon2id output`, d.stretched && hex(d.stretched), t.password_stretched);
+  same(`${at} password proof`, d.proof && hex(d.proof), t.password_proof);
+  same(`${at} password verifier`, d.proof && hex(verifier(d.proof)), t.password_verifier);
+  same(`${at} content key`, hex(d.content), t.content_key);
+  same(`${at} meta key`, hex(d.meta), t.meta_key);
+});
+
+for (const c of vectors.chunks) {
+  const at = `WebCrypto / transfer ${c.transfer} / chunk ${c.index}${c.last ? ' (last)' : ''}, ${c.plaintext.length / 2} bytes /`;
+  const key = await aesKey(derived[c.transfer].content);
+  same(`${at} nonce`, hex(chunkNonce(c.index, c.last)), c.nonce);
+  same(`${at} sealed`, hex(await aesSeal(key, chunkNonce(c.index, c.last), unhex(c.plaintext))), c.sealed);
+}
+
+for (const s of vectors.streams) {
+  const sealed = await sealStream(await aesKey(derived[s.transfer].content), pattern(s.length));
+  const at = `WebCrypto / transfer ${s.transfer} / stream of ${s.length} bytes /`;
+  same(`${at} sealed length`, sealed.length, s.sealed_length);
+  same(`${at} sealed SHA-256`, hex(sha256(sealed)), s.sealed_sha256);
+}
+
+for (const m of vectors.manifests) {
+  const t = vectors.transfers[m.transfer];
+  const sealed = await sealManifest(derived[m.transfer].meta, unhex(t.id), unhex(m.nonce), m.json);
+  same(`WebCrypto / transfer ${m.transfer} / manifest`, hex(sealed), m.sealed);
+}
+
+// Accounts (crates/core/tests/vectors/v1-account.json): keys derived from a password and from a
+// recovery code, the wrapped vault key, and sealed vault items.
+
+const accounts = JSON.parse(readFileSync(`${root}crates/core/tests/vectors/v1-account.json`, 'utf8'));
+
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function codeText(bytes) {
+  let bits = '';
+  for (const byte of bytes) bits += byte.toString(2).padStart(8, '0');
+  bits = bits.padEnd(Math.ceil(bits.length / 5) * 5, '0');
+  const symbols = bits.match(/.{5}/g).map((five) => BASE32[parseInt(five, 2)]);
+  return symbols.join('').match(/.{1,4}/g).join('-');
+}
+
+const sealBox = async (key, nonce, aad, plaintext) => concat(nonce, await aesSeal(await aesKey(key), nonce, plaintext, aad));
+const wrapAad = (slot, account) => concat(Buffer.from('runedrop/v1/vault-key\0'), [slot], account);
+
+function sealItem(itemKey, account, item, nonce, text) {
+  const body = Buffer.from(text, 'utf8');
+  const padded = new Uint8Array(Math.ceil((4 + body.length) / 256) * 256);
+  new DataView(padded.buffer).setUint32(0, body.length);
+  padded.set(body, 4);
+  return sealBox(itemKey, nonce, concat(Buffer.from('runedrop/v1/vault-item\0'), account, item), padded);
+}
+
+same('independent / accounts / protocol version', accounts.protocol, 1);
+for (const a of accounts.accounts) {
+  const at = `independent / account "${a.name}" /`;
+  const id = unhex(a.id);
+  const vaultKey = unhex(a.vault_key);
+  same(`${at} id text`, b64url(id), a.id_text);
+
+  if (a.by_password) {
+    const p = a.by_password;
+    const salt = unhex(p.salt);
+    same(`${at} NFKC`, p.password.normalize('NFKC'), p.password_nfkc);
+    const stretched = stretch(p.password.normalize('NFKC'), salt);
+    const loginProof = kdf(stretched, 'account-login', salt);
+    const passwordKey = kdf(stretched, 'account-password-key', salt);
+    same(`${at} Argon2id`, hex(stretched), p.password_stretched);
+    same(`${at} login proof`, hex(loginProof), p.login_proof);
+    same(`${at} login verifier`, hex(verifier(loginProof)), p.login_verifier);
+    same(`${at} password key`, hex(passwordKey), p.password_key);
+    same(`${at} vault key wrapped by the password`, hex(await sealBox(passwordKey, unhex(p.nonce), wrapAad(1, id), vaultKey)), p.wrapped_vault_key);
+  }
+
+  const r = a.by_recovery;
+  const recoveryKey = kdf(unhex(r.code), 'account-recovery-key', id);
+  same(`${at} recovery code text`, codeText(unhex(r.code)), r.code_text);
+  same(`${at} recovery key`, hex(recoveryKey), r.recovery_key);
+  same(`${at} vault key wrapped by the recovery code`, hex(await sealBox(recoveryKey, unhex(r.nonce), wrapAad(2, id), vaultKey)), r.wrapped_vault_key);
+
+  // The copy of the vault key the service keeps, wrapped with a key from the installation secret.
+  const s = a.by_service;
+  const keptKey = kdf(unhex(s.secret), 'account-kept-key', id);
+  same(`${at} installation secret text`, b64url(unhex(s.secret)), s.secret_text);
+  same(`${at} kept key`, hex(keptKey), s.kept_key);
+  same(`${at} vault key kept by the service`, hex(await sealBox(keptKey, unhex(s.nonce), wrapAad(3, id), vaultKey)), s.wrapped_vault_key);
+
+  const itemKey = kdf(vaultKey, 'vault-item', id);
+  same(`${at} item key`, hex(itemKey), a.item_key);
+  for (const [i, item] of a.items.entries()) {
+    same(`${at} item ${i}`, hex(await sealItem(itemKey, id, unhex(item.id), unhex(item.nonce), item.text)), item.sealed);
+  }
+  // Item ids for things with a public name: two KDF steps, truncated to 16 bytes.
+  const idKey = kdf(vaultKey, 'vault-item-id', id);
+  for (const [i, named] of a.item_ids.entries()) {
+    same(`${at} item id ${i}`, hex(kdf(idKey, 'vault-item-name', unhex(named.name)).subarray(0, 16)), named.id);
+  }
+  // Ids of the account's fixed places: the same steps with a different label.
+  for (const [i, placed] of a.place_ids.entries()) {
+    same(`${at} place id ${i}`, hex(kdf(idKey, 'vault-item-place', unhex(placed.place)).subarray(0, 16)), placed.id);
+  }
+}
+
+// API keys (crates/core/tests/vectors/v1-api-key.json): the key text, its auth token and wrapping
+// key, the vault key and inbox wrapped for it, and notes sealed to the inbox with Node's X25519.
+
+const apiKeys = JSON.parse(readFileSync(`${root}crates/core/tests/vectors/v1-api-key.json`, 'utf8'));
+
+// Raw X25519 keys behind the DER prefix Node imports: PKCS #8 for a secret key, SPKI for a public.
+const x25519Secret = (raw) => createPrivateKey({ key: concat(unhex('302e020100300506032b656e04220420'), raw), format: 'der', type: 'pkcs8' });
+const x25519Public = (raw) => createPublicKey({ key: concat(unhex('302a300506032b656e032100'), raw), format: 'der', type: 'spki' });
+const publicOf = (secret) => new Uint8Array(createPublicKey(x25519Secret(secret)).export({ format: 'der', type: 'spki' }).subarray(-32));
+const agree = (secret, theirs) => new Uint8Array(diffieHellman({ privateKey: x25519Secret(secret), publicKey: x25519Public(theirs) }));
+
+async function sealNote(account, inbox, ephemeral, nonce, text) {
+  const sender = publicOf(ephemeral);
+  const key = kdf(concat(agree(ephemeral, inbox), sender, inbox), 'inbox-note', account);
+  const body = Buffer.from(text, 'utf8');
+  const padded = new Uint8Array(Math.ceil((4 + body.length) / 256) * 256);
+  new DataView(padded.buffer).setUint32(0, body.length);
+  padded.set(body, 4);
+  return concat(sender, await sealBox(key, nonce, concat(Buffer.from('runedrop/v1/inbox-note\0'), account), padded));
+}
+
+same('independent / API keys / protocol version', apiKeys.protocol, 1);
+for (const k of apiKeys.keys) {
+  const at = `independent / API key "${k.name}" /`;
+  const account = unhex(k.account);
+  const id = unhex(k.id);
+  const secret = unhex(k.secret);
+  const check = sha256(Buffer.from('runedrop/v1/api-key\0'), id, secret).subarray(0, 4);
+  same(`${at} check`, hex(check), k.check);
+  same(`${at} text`, `rdk_${b64url(concat(id, secret, check))}`, k.text);
+  const authToken = kdf(secret, 'api-key-auth', id);
+  same(`${at} auth token`, hex(authToken), k.auth_token);
+  same(`${at} auth verifier`, hex(verifier(authToken)), k.auth_verifier);
+  const wrappingKey = kdf(secret, 'api-key-wrap', id);
+  same(`${at} wrapping key`, hex(wrappingKey), k.wrapping_key);
+  same(`${at} vault key wrapped for it`, hex(await sealBox(wrappingKey, unhex(k.wrap_nonce), wrapAad(4, account), unhex(k.vault_key))), k.wrapped_vault_key);
+  const inboxSecret = kdf(unhex(k.vault_key), 'vault-inbox', account);
+  same(`${at} inbox secret`, hex(inboxSecret), k.inbox_secret);
+  same(`${at} inbox public key`, hex(publicOf(inboxSecret)), k.inbox_public);
+  const inboxAad = concat(Buffer.from('runedrop/v1/api-key-inbox\0'), account, id);
+  same(`${at} inbox sealed for it`, hex(await sealBox(wrappingKey, unhex(k.inbox_nonce), inboxAad, unhex(k.inbox_public))), k.sealed_inbox);
+  for (const [i, note] of k.notes.entries()) {
+    same(`${at} note ${i}`, hex(await sealNote(account, unhex(k.inbox_public), unhex(note.ephemeral), unhex(note.nonce), note.text)), note.sealed);
+  }
+}
+
+const independentChecks = checks;
+
+// ---------------------------------------------------------------- part 2: the WebAssembly build
+
+// Needs the site's build of the core, from `npm run wasm`. Pass `--no-wasm` to skip this part,
+// for example in a checkout without the website.
+if (!process.argv.includes('--no-wasm')) {
+  const wasm = await import(new URL('../apps/web/src/wasm/runedrop_core.js', import.meta.url));
+  wasm.initSync({ module: readFileSync(`${root}apps/web/src/wasm/runedrop_core_bg.wasm`) });
+
+  function code(run) {
+    try {
+      run();
+      return 'no error';
+    } catch (error) {
+      return error.message;
+    }
+  }
+
+  same('wasm / protocol version', wasm.protocolVersion(), vectors.protocol);
+  same('wasm / chunk nonce', hex(wasm.chunkNonce(7, true)), hex(chunkNonce(7, true)));
+  same('wasm / sealed length of 50 GiB', wasm.sealedLength(50 * 2 ** 30), 50 * 2 ** 30 + 51_200 * 16);
+  same('wasm / sealed length of 100 GiB', wasm.sealedLength(100 * 2 ** 30), 100 * 2 ** 30 + 102_400 * 16);
+  same('wasm / plaintext length', wasm.plaintextLength(2 * (CHUNK + TAG) + 123 + TAG), 2 * CHUNK + 123);
+  same('wasm / over the size limit', code(() => wasm.sealedLength(100 * 2 ** 30 + 1)), 'too-large');
+  same('wasm / impossible stored size', code(() => wasm.plaintextLength(15)), 'invalid-length');
+  same('wasm / damaged link key', code(() => wasm.parseKey('not-a-key')), 'invalid-link');
+
+  // Proof of work: the first 8-byte big-endian counter whose digest starts with the required
+  // number of zero bits. Solved here with Node's SHA-256 and compared with the wasm solver.
+  function solveWork(challenge, bits) {
+    for (let n = 0; ; n += 1) {
+      const nonce = Buffer.alloc(8);
+      nonce.writeBigUInt64BE(BigInt(n));
+      const digest = sha256(Buffer.from('runedrop/v1/pow\0'), challenge, nonce);
+      if (digest.readUInt32BE(0) >>> (32 - bits) === 0) return nonce;
+    }
+  }
+  same('wasm / proof of work', hex(wasm.solveChallenge(Buffer.from('runedrop'), 16)), hex(solveWork(Buffer.from('runedrop'), 16)));
+  same('wasm / proof of work, another challenge', hex(wasm.solveChallenge(Buffer.from('another challenge'), 12)), hex(solveWork(Buffer.from('another challenge'), 12)));
+  same('wasm / proof of work beyond the bound', code(() => wasm.solveChallenge(Buffer.from('x'), 33)), 'too-large');
+  {
+    // Incremental fingerprint vs. Node's SHA-256, fed in pieces that cross 64-byte block edges.
+    const data = pattern(300_000);
+    const fingerprint = new wasm.Fingerprint();
+    for (const [from, to] of [[0, 0], [0, 1], [1, 64], [64, 191], [191, 100_000], [100_000, 300_000]]) {
+      fingerprint.update(data.subarray(from, to));
+    }
+    same('wasm / fingerprint in pieces', hex(fingerprint.finish()), hex(sha256(data)));
+    same('wasm / fingerprint of nothing', hex(new wasm.Fingerprint().finish()), hex(sha256(new Uint8Array(0))));
+  }
+  same('wasm / link key of another version', code(() => wasm.parseKey(b64url(concat([2], new Uint8Array(32))))), 'unsupported-version');
+
+  for (const [n, t] of vectors.transfers.entries()) {
+    const at = `wasm / ${t.name} /`;
+    const id = unhex(t.id);
+    const secret = unhex(t.secret);
+    same(`${at} format id`, wasm.formatId(id), t.link_id);
+    same(`${at} parse id`, hex(wasm.parseId(t.link_id)), t.id);
+    same(`${at} format key`, wasm.formatKey(secret), t.link_key);
+    same(`${at} parse key`, hex(wasm.parseKey(`#${t.link_key}`)), t.secret);
+    same(`${at} auth token without keys`, hex(wasm.authToken(id, secret)), t.auth_token);
+
+    // Pass the password unnormalised: the binding has to apply NFKC itself.
+    const keys = new wasm.TransferKeys(id, secret, t.password ?? undefined);
+    same(`${at} auth token`, hex(keys.authToken), t.auth_token);
+    same(`${at} password proof`, keys.passwordProof ? hex(keys.passwordProof) : null, t.password_proof);
+    same(`${at} content key`, hex(keys.contentKey), t.content_key);
+
+    for (const c of vectors.chunks.filter((c) => c.transfer === n)) {
+      same(`${at} seal chunk ${c.index}`, hex(keys.sealChunk(c.index, c.last, unhex(c.plaintext))), c.sealed);
+      same(`${at} open chunk ${c.index}`, hex(keys.openChunk(c.index, c.last, unhex(c.sealed))), c.plaintext);
+      same(`${at} chunk ${c.index} at the wrong position`, code(() => keys.openChunk(c.index + 1, c.last, unhex(c.sealed))), c.plaintext ? 'decrypt' : 'invalid-length');
+    }
+    // A full-size chunk sealed by WebCrypto opens in Rust, and both seal it to the same bytes.
+    const browserKey = await aesKey(keys.contentKey);
+    const full = await aesSeal(browserKey, chunkNonce(0, false), pattern(CHUNK));
+    same(`${at} Rust opens a full chunk sealed by WebCrypto`, hex(sha256(keys.openChunk(0, false, full))), hex(sha256(pattern(CHUNK))));
+    same(`${at} WebCrypto and Rust seal a full chunk identically`, hex(sha256(keys.sealChunk(0, false, pattern(CHUNK)))), hex(sha256(full)));
+
+    const m = vectors.manifests.find((m) => m.transfer === n);
+    same(`${at} seal manifest`, hex(keys.sealManifest(m.json, unhex(m.nonce))), m.sealed);
+    same(`${at} open manifest`, keys.openManifest(unhex(m.sealed)), m.json);
+    const damaged = unhex(m.sealed);
+    damaged[20] ^= 1;
+    same(`${at} damaged manifest`, code(() => keys.openManifest(damaged)), 'decrypt');
+    same(`${at} unsafe file name`, code(() => keys.sealManifest(m.json.replace('notes.txt', '../notes.txt'), unhex(m.nonce))), 'invalid-manifest');
+
+    if (t.password !== null) {
+      const wrong = new wasm.TransferKeys(id, secret, `${t.password}x`);
+      same(`${at} wrong password, same auth token`, hex(wrong.authToken), t.auth_token);
+      same(`${at} wrong password cannot open the manifest`, code(() => wrong.openManifest(unhex(m.sealed))), 'decrypt');
+      same(`${at} empty password`, code(() => new wasm.TransferKeys(id, secret, '')), 'empty-password');
+      wrong.free();
+    }
+    keys.free();
+  }
+
+  for (const a of accounts.accounts) {
+    const at = `wasm / account "${a.name}" /`;
+    const id = unhex(a.id);
+    const elsewhere = unhex(a.id).fill(0xee, 0, 1);
+    const vaultKey = unhex(a.vault_key);
+    same(`${at} id text`, wasm.formatId(id), a.id_text);
+
+    const r = a.by_recovery;
+    const recovery = new wasm.RecoveryCode(unhex(r.code));
+    same(`${at} recovery code text`, recovery.text, r.code_text);
+    same(`${at} wrap with the recovery code`, hex(recovery.wrapVaultKey(id, vaultKey, unhex(r.nonce))), r.wrapped_vault_key);
+    same(`${at} unwrap with the recovery code`, hex(recovery.unwrapVaultKey(id, unhex(r.wrapped_vault_key))), a.vault_key);
+    // Typed back in lower case, with spaces instead of hyphens.
+    const typed = wasm.RecoveryCode.parse(` ${r.code_text.toLowerCase().replaceAll('-', ' ')} `);
+    same(`${at} recovery code typed back`, hex(typed.unwrapVaultKey(id, unhex(r.wrapped_vault_key))), a.vault_key);
+    same(`${at} recovery code on another account`, code(() => typed.unwrapVaultKey(elsewhere, unhex(r.wrapped_vault_key))), 'decrypt');
+    same(`${at} not a recovery code`, code(() => wasm.RecoveryCode.parse(r.code_text.slice(0, -1))), 'invalid-recovery-code');
+    same(`${at} recovery code with a wrong character`, code(() => wasm.RecoveryCode.parse(r.code_text.replace(/[A-Z]/, '9'))), 'invalid-recovery-code');
+    const otherCode = new wasm.RecoveryCode(unhex(r.code).fill(0xee, 0, 1));
+    same(`${at} another recovery code`, code(() => otherCode.unwrapVaultKey(id, unhex(r.wrapped_vault_key))), 'decrypt');
+    otherCode.free();
+
+    if (a.by_password) {
+      const p = a.by_password;
+      const salt = unhex(p.salt);
+      // Unnormalised again: the binding applies NFKC.
+      const keys = new wasm.PasswordKeys(p.password, salt);
+      same(`${at} login proof`, hex(keys.loginProof), p.login_proof);
+      same(`${at} wrap with the password`, hex(keys.wrapVaultKey(id, vaultKey, unhex(p.nonce))), p.wrapped_vault_key);
+      same(`${at} unwrap with the password`, hex(keys.unwrapVaultKey(id, unhex(p.wrapped_vault_key))), a.vault_key);
+      same(`${at} password on another account`, code(() => keys.unwrapVaultKey(elsewhere, unhex(p.wrapped_vault_key))), 'decrypt');
+      same(`${at} the password does not open the recovery copy`, code(() => keys.unwrapVaultKey(id, unhex(r.wrapped_vault_key))), 'decrypt');
+      same(`${at} the recovery code does not open the password copy`, code(() => recovery.unwrapVaultKey(id, unhex(p.wrapped_vault_key))), 'decrypt');
+      same(`${at} a wrapped key cut short`, code(() => keys.unwrapVaultKey(id, unhex(p.wrapped_vault_key).subarray(1))), 'invalid-length');
+      const wrong = new wasm.PasswordKeys(`${p.password}x`, salt);
+      same(`${at} wrong password, another proof`, hex(wrong.loginProof) === p.login_proof, false);
+      same(`${at} wrong password cannot unwrap`, code(() => wrong.unwrapVaultKey(id, unhex(p.wrapped_vault_key))), 'decrypt');
+      same(`${at} empty password`, code(() => new wasm.PasswordKeys('', salt)), 'empty-password');
+      same(`${at} salt of the wrong length`, code(() => new wasm.PasswordKeys(p.password, salt.subarray(1))), 'invalid-length');
+      wrong.free();
+      keys.free();
+    }
+    typed.free();
+    recovery.free();
+
+    const vault = new wasm.Vault(id, vaultKey);
+    const otherVault = new wasm.Vault(elsewhere, vaultKey);
+    for (const [i, item] of a.items.entries()) {
+      const text = Buffer.from(item.text, 'utf8');
+      same(`${at} seal item ${i}`, hex(vault.sealItem(unhex(item.id), unhex(item.nonce), text)), item.sealed);
+      same(`${at} open item ${i}`, Buffer.from(vault.openItem(unhex(item.id), unhex(item.sealed))).toString('utf8'), item.text);
+      same(`${at} item ${i} in another item's place`, code(() => vault.openItem(unhex(item.id).fill(0xee, 0, 1), unhex(item.sealed))), 'decrypt');
+      same(`${at} item ${i} in another account`, code(() => otherVault.openItem(unhex(item.id), unhex(item.sealed))), 'decrypt');
+    }
+    same(`${at} item too large`, code(() => vault.sealItem(new Uint8Array(16), new Uint8Array(12), new Uint8Array(16 * 1024 + 1))), 'too-large');
+    for (const [i, named] of a.item_ids.entries()) {
+      same(`${at} item id ${i}`, hex(vault.itemId(unhex(named.name))), named.id);
+      same(`${at} item id ${i} in another account`, hex(otherVault.itemId(unhex(named.name))) === named.id, false);
+    }
+    same(`${at} item id for a name of the wrong length`, code(() => vault.itemId(new Uint8Array(15))), 'invalid-length');
+    for (const [i, placed] of a.place_ids.entries()) {
+      same(`${at} place id ${i}`, hex(vault.placeId(unhex(placed.place))), placed.id);
+      same(`${at} place id ${i} is not where an item of that name is`, hex(vault.itemId(unhex(placed.place))) === placed.id, false);
+      same(`${at} place id ${i} in another account`, hex(otherVault.placeId(unhex(placed.place))) === placed.id, false);
+    }
+    same(`${at} place id for a place of the wrong length`, code(() => vault.placeId(new Uint8Array(17))), 'invalid-length');
+    otherVault.free();
+    vault.free();
+  }
+
+  for (const k of apiKeys.keys) {
+    const at = `wasm / API key "${k.name}" /`;
+    const account = unhex(k.account);
+    const elsewhere = unhex(k.account).fill(0xee, 0, 1);
+    const vaultKey = unhex(k.vault_key);
+    const made = new wasm.ApiKey(unhex(k.id), unhex(k.secret));
+    same(`${at} text`, made.text, k.text);
+    // Pasted back with the surrounding whitespace a terminal adds.
+    const read = wasm.ApiKey.parse(`  ${k.text}\n`);
+    same(`${at} id`, hex(read.id), k.id);
+    same(`${at} auth token`, hex(read.authToken), k.auth_token);
+    same(`${at} wrap the vault key`, hex(read.wrapVaultKey(account, vaultKey, unhex(k.wrap_nonce))), k.wrapped_vault_key);
+    same(`${at} seal the inbox`, hex(read.sealInbox(account, unhex(k.inbox_public), unhex(k.inbox_nonce))), k.sealed_inbox);
+    // What a client does with the key once it has it.
+    same(`${at} unwrap the vault key`, hex(read.unwrapVaultKey(account, unhex(k.wrapped_vault_key))), k.vault_key);
+    same(`${at} open the inbox`, hex(read.openInbox(account, unhex(k.sealed_inbox))), k.inbox_public);
+    same(`${at} the inbox of another account`, code(() => read.openInbox(elsewhere, unhex(k.sealed_inbox))), 'decrypt');
+    for (const [i, note] of k.notes.entries()) {
+      const sealed = wasm.sealNote(account, unhex(k.inbox_public), unhex(note.ephemeral), unhex(note.nonce), Buffer.from(note.text, 'utf8'));
+      same(`${at} seal note ${i}`, hex(sealed), note.sealed);
+    }
+    same(`${at} a note to a key of no use`, code(() => wasm.sealNote(account, new Uint8Array(32), unhex(k.notes[0].ephemeral), unhex(k.notes[0].nonce), new Uint8Array(1))), 'invalid-public-key');
+    const last = k.text.at(-1) === 'A' ? 'B' : 'A';
+    same(`${at} a character changed`, code(() => wasm.ApiKey.parse(k.text.slice(0, -1) + last)), 'invalid-api-key');
+    same(`${at} cut short`, code(() => wasm.ApiKey.parse(k.text.slice(0, -1))), 'invalid-api-key');
+    same(`${at} another prefix`, code(() => wasm.ApiKey.parse(k.text.replace('rdk_', 'rdx_'))), 'invalid-api-key');
+    read.free();
+    made.free();
+
+    const inbox = new wasm.Inbox(account, vaultKey);
+    same(`${at} inbox public key`, hex(inbox.publicKey), k.inbox_public);
+    for (const [i, note] of k.notes.entries()) {
+      same(`${at} open note ${i}`, Buffer.from(inbox.openNote(unhex(note.sealed))).toString('utf8'), note.text);
+    }
+    const other = new wasm.Inbox(elsewhere, vaultKey);
+    same(`${at} a note in another account's inbox`, code(() => other.openNote(unhex(k.notes[0].sealed))), 'decrypt');
+    same(`${at} a note cut short`, code(() => inbox.openNote(unhex(k.notes[0].sealed).subarray(0, 31))), 'invalid-length');
+    other.free();
+    inbox.free();
+  }
+}
+
+// ---------------------------------------------------------------- result
+
+if (failures.length > 0) {
+  console.error(`${failures.length} of ${checks} checks FAILED:\n`);
+  for (const failure of failures) console.error(`  ${failure}\n`);
+  process.exit(1);
+}
+const built = checks - independentChecks;
+console.log(`protocol v1: ${independentChecks} checks passed for the independent implementation, ${built > 0 ? `${built} for the WebAssembly build` : 'the WebAssembly build was not checked (--no-wasm)'}.`);

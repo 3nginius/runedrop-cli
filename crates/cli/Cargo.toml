@@ -1,0 +1,45 @@
+[package]
+name = "runedrop-cli"
+description = "Command-line client for RuneDrop end-to-end encrypted file sharing: send and download links, and manage My files with an API key. Files are encrypted locally."
+version = "0.1.1"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/3nginius/runedrop-cli"
+
+# Released as `runedrop` (`runedrop.exe` on Windows). Built as `runedrop-cli` because the
+# RuneDrop server, which shares a workspace with this crate in the main repository, is also
+# called `runedrop`, and the two would overwrite each other in `target/`.
+[[bin]]
+name = "runedrop-cli"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+runedrop-core = { path = "../core" }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time"] }
+clap = { version = "4.6", features = ["derive", "env"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+getrandom = "0.4"
+zeroize = "1"
+bytes = "1"
+# HTTP/1.1 client: hyper with rustls on aws-lc-rs, using the platform's root certificates.
+hyper = { version = "1.13", default-features = false }
+hyper-util = { version = "0.1.22", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+hyper-rustls = { version = "0.27.10", default-features = false, features = ["http1", "tls12", "aws-lc-rs", "native-tokio"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+http-body-util = "0.1"
+# Passwords are normalized to NFKC before key derivation (see "Keys" in the protocol spec,
+# PROTOCOL.md). In the browser `String.prototype.normalize` does this. Here we need the tables.
+unicode-normalization = "0.1"
+# Reads passwords and keys from the terminal without echo. Turning echo off takes unsafe code,
+# which the workspace forbids.
+rpassword = "7"
+
+[lints]
+workspace = true

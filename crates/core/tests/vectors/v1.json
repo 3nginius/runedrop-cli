@@ -1,0 +1,243 @@
+{
+  "chunks": [
+    {
+      "index": 0,
+      "last": true,
+      "nonce": "000000000000000000000001",
+      "plaintext": "",
+      "sealed": "448ee7651d7c656e15c247b85f42b5f9",
+      "transfer": 0
+    },
+    {
+      "index": 0,
+      "last": true,
+      "nonce": "000000000000000000000001",
+      "plaintext": "0001020304",
+      "sealed": "fadb708a067fb28aee624ca60fef9c7999a5831534",
+      "transfer": 0
+    },
+    {
+      "index": 7,
+      "last": true,
+      "nonce": "000000000000000000000701",
+      "plaintext": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "sealed": "41a2fc97d749cad3f05ec927541e84961c0fc64ff3eb460a9192a34e01e4bb3a467ecc5881fdcd57a43e53827ca2ed6d8d",
+      "transfer": 0
+    },
+    {
+      "index": 0,
+      "last": true,
+      "nonce": "000000000000000000000001",
+      "plaintext": "",
+      "sealed": "2715fe9bd44d1aa04d6fa671d057a278",
+      "transfer": 1
+    },
+    {
+      "index": 0,
+      "last": true,
+      "nonce": "000000000000000000000001",
+      "plaintext": "0001020304",
+      "sealed": "3b922f3d07cc6f41d46680dcd41ec100576450a2dd",
+      "transfer": 1
+    },
+    {
+      "index": 7,
+      "last": true,
+      "nonce": "000000000000000000000701",
+      "plaintext": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "sealed": "caa71a3031270c661e450b93ca6ba527b5037cd85382c0440103685849cd0ccf304dd385940dad5f2616a319c9e7949a54",
+      "transfer": 1
+    },
+    {
+      "index": 0,
+      "last": true,
+      "nonce": "000000000000000000000001",
+      "plaintext": "",
+      "sealed": "41cd1221e6dd7cb009baa28d9bfaa7d5",
+      "transfer": 2
+    },
+    {
+      "index": 0,
+      "last": true,
+      "nonce": "000000000000000000000001",
+      "plaintext": "0001020304",
+      "sealed": "1182a882591435dee9f268bb6cd7f496f0c547b7fc",
+      "transfer": 2
+    },
+    {
+      "index": 7,
+      "last": true,
+      "nonce": "000000000000000000000701",
+      "plaintext": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+      "sealed": "67d51c689d327eeaaebaa6b41a283373adbc051f427f354e51c308e9c66e810aeee34473d1646ad8de0a9c6da79f13f509",
+      "transfer": 2
+    }
+  ],
+  "manifests": [
+    {
+      "json": "{\"v\":1,\"files\":[{\"name\":\"notes.txt\",\"size\":5,\"type\":\"text/plain\",\"sha256\":\"CLteXW6qwQSe3giT0w7QIrGk2bW0jbQUhx9Rycs1KD0\",\"modified\":1765350000000},{\"name\":\"photos/été 2026/海.jpg\",\"size\":33,\"sha256\":\"XY_P76mu63EfuO0eS31cipuvpG6OduaKoYrc5aEN9qs\"}]}",
+      "nonce": "a0a1a2a3a4a5a6a7a8a9aaab",
+      "sealed": "a0a1a2a3a4a5a6a7a8a9aaabdda8b93b2c510f2bd1811d968ae0de6bea7c88dfd2f4373e884eb51cd2b19db63681d56ff05b3c0c29e1c9079edf29133288513143ad70f449aaf57a07a522c77e3ac93ecc1c11977486040c1dbeb90ee243dc0a6aa42596c1b86d5cf0e9c9445007a39a39ba0d5fe43a842cf9ebe3bb52f805e86a51b770b600c4fa37127b7ce3ad0dd0587408ab1842180dbd501f5ede733a0565a5825a8acecc903ac26072c568b4d2f597d65a75d6c9b3aa7f983496167429545ee397fcfb28e30b982e18e8a7d2e5485823df413a232a27552389d99f6a44ef6446808af5d26fbd91a943f790ecf2c690fa4dfe8362f0a0a05add67d0dce93de852ec8a138a60d9ac171d424cd226b36070dfe31d5ac747eb54a7",
+      "transfer": 0
+    },
+    {
+      "json": "{\"v\":1,\"files\":[{\"name\":\"notes.txt\",\"size\":5,\"type\":\"text/plain\",\"sha256\":\"CLteXW6qwQSe3giT0w7QIrGk2bW0jbQUhx9Rycs1KD0\",\"modified\":1765350000000},{\"name\":\"photos/été 2026/海.jpg\",\"size\":33,\"sha256\":\"XY_P76mu63EfuO0eS31cipuvpG6OduaKoYrc5aEN9qs\"}]}",
+      "nonce": "a1a2a3a4a5a6a7a8a9aaabac",
+      "sealed": "a1a2a3a4a5a6a7a8a9aaabac618caac52908afab9b6f59445c2b9d7880d947a2d406d766fc838281c2ff227afa0052534d3d3b0f5ad8a2046309a30d0c3bd95343b9fccf2a33649ad5ea43b4c2ad696de45f36bab59ca3c2b78cf4a2282e333f6335fcc3f1f75112e7ddc06a03efe421a829f7dd9109373e1317333727728a8b651504b6a88685a715e79186acfd431c8bff5ede6b66feecf5d5daf5192888dec7c5b572614460028d95ca744fa0ebdfb492ad521563c1a723c705fb89bd117b9be0ebf21073a54c29f5db60d7b062511374bd23680214194910d98a519ca28da8a5546fa56da775d55f7704dc50785099698b769514b89070b5349bd0fe443c64c0030c4ae5c41ce1929af12956ba024322d4f28fafdb870c8d71c9",
+      "transfer": 1
+    },
+    {
+      "json": "{\"v\":1,\"files\":[{\"name\":\"notes.txt\",\"size\":5,\"type\":\"text/plain\",\"sha256\":\"CLteXW6qwQSe3giT0w7QIrGk2bW0jbQUhx9Rycs1KD0\",\"modified\":1765350000000},{\"name\":\"photos/été 2026/海.jpg\",\"size\":33,\"sha256\":\"XY_P76mu63EfuO0eS31cipuvpG6OduaKoYrc5aEN9qs\"}]}",
+      "nonce": "a2a3a4a5a6a7a8a9aaabacad",
+      "sealed": "a2a3a4a5a6a7a8a9aaabacad78e6fc5a5e71f5750d6236f5728db29541e30196a61c1947bfb04c0cb7c8cd4e8b0e8fadf17f00ad36f4fb745cf203d03e86691b27755e31dbea0ed5e36631aaefd318fbdf766da630641b611448b08fffddc88fec3128aeb806b18a8c602c4f930d528b32b53e59643e182de0703d75f45feae755ede921d4b519accb135c28f891d5c42769214407eb51950a7cdf4bf626eb3e4572856e058b974509cec816314eded37119ad8f883ff084bac466b039ad0e996d50e7f081fba1ff866ba86cd8b3d4ffd6470e866a9a07f3a00d1f76d17c001b872e8546fa394a5d313ecdfd9d8b2ba49036a1461b34b4b6559286ff52d18ed3a98f1ff3135b48bbd2b1516f0a8c3f41b904d97db42e49c0e103ece8",
+      "transfer": 2
+    }
+  ],
+  "note": "Known answers for RuneDrop protocol v1. Byte i of every plaintext is i mod 251. Hex unless stated.",
+  "protocol": 1,
+  "streams": [
+    {
+      "length": 0,
+      "sealed_length": 16,
+      "sealed_sha256": "1ab966151ab1c6ef92036337f412318ec79bf4b2e5201e6bc9957c381cd43d61",
+      "transfer": 0
+    },
+    {
+      "length": 1,
+      "sealed_length": 17,
+      "sealed_sha256": "a3fe6469fd521d2eb19612fc0c643e0ed32c494769e1ae9f6a26ea0e2dc4120c",
+      "transfer": 0
+    },
+    {
+      "length": 1048576,
+      "sealed_length": 1048592,
+      "sealed_sha256": "a1a49484e5bb0e432a92a1f4dbc785f43d335daf1ef7838e409c8bffa535d878",
+      "transfer": 0
+    },
+    {
+      "length": 1048577,
+      "sealed_length": 1048609,
+      "sealed_sha256": "6479aaa346fafd1bbac7852aee65446d63bc5148f5a1450e1f8876fa5493e66f",
+      "transfer": 0
+    },
+    {
+      "length": 2097275,
+      "sealed_length": 2097323,
+      "sealed_sha256": "3b450ef4c0592a7395081c58fabce764a496352cd7d3f161c217efd6376be6c8",
+      "transfer": 0
+    },
+    {
+      "length": 0,
+      "sealed_length": 16,
+      "sealed_sha256": "6ac3412ba50c1e783ef271c0193c9e9fbd60a260c5e4047d684e106b6149f769",
+      "transfer": 1
+    },
+    {
+      "length": 1,
+      "sealed_length": 17,
+      "sealed_sha256": "081cc25f64842bc1d06cabe35b38b68dab814982569d9e855b50e95ff072ff1a",
+      "transfer": 1
+    },
+    {
+      "length": 1048576,
+      "sealed_length": 1048592,
+      "sealed_sha256": "756cfeb38347cf98f082f20ffaf6288ac38652deb08eb77e4ae86cb879dec9e5",
+      "transfer": 1
+    },
+    {
+      "length": 1048577,
+      "sealed_length": 1048609,
+      "sealed_sha256": "f10fb7c663415fe03e0b8c26e5af6ec1fd24f66f077e73423c228c3d907d0d87",
+      "transfer": 1
+    },
+    {
+      "length": 2097275,
+      "sealed_length": 2097323,
+      "sealed_sha256": "84eb6bb082a0dbcd59a4178f619f595a6211ac034002dec6626091863ac49b4e",
+      "transfer": 1
+    },
+    {
+      "length": 0,
+      "sealed_length": 16,
+      "sealed_sha256": "7233913f983af3561a118e51a830d0ffd8b6378885dd9ee08b4926d2757a906b",
+      "transfer": 2
+    },
+    {
+      "length": 1,
+      "sealed_length": 17,
+      "sealed_sha256": "a773467747bbecc684ea83381bd1435dccbe5474dc622db80f666905ca2bb6a5",
+      "transfer": 2
+    },
+    {
+      "length": 1048576,
+      "sealed_length": 1048592,
+      "sealed_sha256": "82bb3032f7d898e4a5844794611de6598adaad6574b5297484d77cef57f1a053",
+      "transfer": 2
+    },
+    {
+      "length": 1048577,
+      "sealed_length": 1048609,
+      "sealed_sha256": "7dc34460d9d9b42e5bdf18fa4713b5d51e73c400e96200244ce13b8f83d1a789",
+      "transfer": 2
+    },
+    {
+      "length": 2097275,
+      "sealed_length": 2097323,
+      "sealed_sha256": "f05b5c03e18598afcbae47d681f1290544ca8055bd19b8f1832466d1f0f4eee8",
+      "transfer": 2
+    }
+  ],
+  "transfers": [
+    {
+      "auth_token": "377ba71690f84cc9b67215a365b3ec64dc2cad5a8c946fb44a9664764dde4c27",
+      "auth_verifier": "2efea78f644e1a7b5a611e4320807c851657a991b23bfe57df452f3da6b18532",
+      "content_key": "b0e786085f41038f258687c7beee14f198f9f6050712c20b5e8f0136fb30525b",
+      "id": "00000000000000000000000000000000",
+      "link_id": "AAAAAAAAAAAAAAAAAAAAAA",
+      "link_key": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "meta_key": "9787e4520e5483d63ecacefd7174dd94ae9eabac8c88f0c5ccaa9309301aa54d",
+      "name": "no password",
+      "password": null,
+      "password_nfkc": null,
+      "password_proof": null,
+      "password_salt": null,
+      "password_stretched": null,
+      "password_verifier": null,
+      "secret": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "auth_token": "eb5efaae444c60574829b93af5b3b0efc2f97cf818cfdfa2c36234abad50c63d",
+      "auth_verifier": "c7c820d761fbaffd813dbb4190cc3519ac63f5fb76f66aceeb6f8805976e38b0",
+      "content_key": "c771938a7e9047e8983ecbbe3b304454fa8b9244836133e6db01c05ba6db1196",
+      "id": "101112131415161718191a1b1c1d1e1f",
+      "link_id": "EBESExQVFhcYGRobHB0eHw",
+      "link_key": "AUFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9g",
+      "meta_key": "25924a3ab6d21198c13cc04c99773caa278536cc1462a42fdac732bc0d62218b",
+      "name": "ascii password",
+      "password": "correct horse battery staple",
+      "password_nfkc": "correct horse battery staple",
+      "password_proof": "5fff61cf63790a571177d64e1a7b35b4756f38c0498fd2c6d311674fe01c9640",
+      "password_salt": "acff9bc8871f200a0a98c2d89658b807",
+      "password_stretched": "1cae6888fd523f2d9584b1890d9e591016013157e815d75833bf78791036dc56",
+      "password_verifier": "4d093f49a718a40f4be215a231c254b0d6e08aaf3e771e0df0379e1028c0754b",
+      "secret": "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60"
+    },
+    {
+      "auth_token": "ace9311ea58e9de41ce48b8c5c88b73190a2cf7de25628fd8b9dff46b1382c6a",
+      "auth_verifier": "fc485ffb5792e30073ac2f47fa8107c96b2b55ab63d8b4c7f2a13a11e86f2d6e",
+      "content_key": "f7bd2c9892c8b55931632daf59194b42d1f09faed4576a8fca2f663716869e73",
+      "id": "202122232425262728292a2b2c2d2e2f",
+      "link_id": "ICEiIyQlJicoKSorLC0uLw",
+      "link_key": "AYGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp-g",
+      "meta_key": "56c5420d0654419349f8607e0e47ae3cbcd34920ecfe5308366b7c400442cb8a",
+      "name": "password needing normalisation",
+      "password": "ﬁancée ① 密码",
+      "password_nfkc": "fiancée 1 密码",
+      "password_proof": "914cdf26145fb2f57b1b99f486abace4bd2b4df23b3499c95432ac1498421c62",
+      "password_salt": "539ca0a6cfd84bd50043a7ec3273fd05",
+      "password_stretched": "521962f92e4e1073f221bc3839379161141ef5ea0c763a898daf1e6ef566ecb0",
+      "password_verifier": "8d40402b81e8d06526001ec699ed7fb3a4a16548c6b0a71c5f7a9b4ab9c8d6f9",
+      "secret": "8182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0"
+    }
+  ]
+}

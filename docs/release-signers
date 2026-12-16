@@ -1,0 +1,5 @@
+# The key that signs runedrop releases, in the allowed-signers format `ssh-keygen -Y verify`
+# reads. Each release's SHA256SUMS is signed with the private half, which never leaves the
+# release machine. The same line is on https://runedrop.app/command-line/.
+# If the key is ever replaced, the old line stays here for the releases it signed.
+releases@runedrop.app namespaces="file" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDUDzQbG9BQ3MPqkmVCY+1XtsSqzI/9RU7B3gb0Q2t8A

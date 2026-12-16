@@ -1,0 +1,9 @@
+/target/
+
+# Output of `wasm-pack build crates/core`
+/crates/core/pkg/
+
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

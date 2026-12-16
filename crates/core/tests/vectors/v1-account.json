@@ -1,0 +1,242 @@
+{
+  "accounts": [
+    {
+      "by_password": {
+        "login_proof": "6a232e25828830bf055a66ed8950f250a04b21b662411055b4fe844f0a1c428b",
+        "login_verifier": "5c1db69d0b03cf50e3a7590d2cad4c2c98841832458bfd294344eb691f0132a0",
+        "nonce": "505152535455565758595a5b",
+        "password": "correct horse battery staple",
+        "password_key": "f124b668fd95f3ceae7b42446017a7dd9ffdc1203c2e76b58c09b6f186b82901",
+        "password_nfkc": "correct horse battery staple",
+        "password_stretched": "ab81e152034dafa1d3d8d036f16666b5b933f29566ce50880fde34621f8179ea",
+        "salt": "808182838485868788898a8b8c8d8e8f",
+        "wrapped_vault_key": "505152535455565758595a5b404d5e27c965e5bf3dcea310a1104c1d3455604a64535a03221ac00d8ec691be70218ccd84cca89667ff8128aaab408a"
+      },
+      "by_recovery": {
+        "code": "a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0",
+        "code_text": "UGRK-HJFF-U2T2-RKNK-VOWK-3LVP-WCY3-FM5U-WW3L-POFZ-XK53-ZPN6-X7AA",
+        "nonce": "606162636465666768696a6b",
+        "recovery_key": "a167ae2d42c293c116d9733092c8959bd93ccb79b7518e4846dc7cd4eb78921e",
+        "wrapped_vault_key": "606162636465666768696a6b26161d223292532adbbc2878eb79a9816f91f93310c439ed4afda2cafea2e521ce50b68189144107cf9a7dfd02bb7639"
+      },
+      "by_service": {
+        "kept_key": "5d6ddea7a641124b3b38147dcfba0dd352dcaea35d30fae2a46f900d70142cd5",
+        "nonce": "68696a6b6c6d6e6f70717273",
+        "secret": "3132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f50",
+        "secret_text": "MTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkdISUpLTE1OT1A",
+        "wrapped_vault_key": "68696a6b6c6d6e6f70717273cddc7401bd3bcf3b805c6ea8728c48e46fa2a9e3c20fa87aaead642d8a4a5a17d94fe7d3479057cd2e92ff164d7c697c"
+      },
+      "id": "101112131415161718191a1b1c1d1e1f",
+      "id_text": "EBESExQVFhcYGRobHB0eHw",
+      "item_ids": [
+        {
+          "id": "b2e98b337e98572317f0ebe92d0792e4",
+          "name": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf"
+        },
+        {
+          "id": "0ab152f78d5238b56ba07758b414a11c",
+          "name": "c1c2c3c4c5c6c7c8c9cacbcccdcecfd0"
+        }
+      ],
+      "item_key": "57e2ec228a9f2cfbce67f424c8b2e373e07077e1daa356393da3c02190e8b319",
+      "items": [
+        {
+          "id": "e0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+          "nonce": "707172737475767778797a7b",
+          "sealed": "707172737475767778797a7bc31244322ee2b709319e0d185d680118a32d8acea3484efad48a18f3dc44066e649b2403f2f4d2863f0b077f5876ffeec1bd089f6362ec9feb63899cd3cacea47bfb74fcf5e7696d63685753481d84bcb871615904a0b0c0b720cfce1a0b7b534d497765f119c3b5e1278e3639a3b275f6659cb57e6ce418ff25352b944bb6dea509cf229b37d2601d802831619327adfe51e0ebc5b76deaff1058af9f71f8865ce931cc99cf4e92b6148c602364e8f5ac044a80da7930aa142935b00e689a928171f652ec552bd40c6d2ec4eb12f727842d30108c2051f8df09b61c608c3f06db2fc4530993aa500587a1b6c9871bd4d5a6f1bd8a6d663d90741aea7e343c42dbeb7a2c6c8db0a47e4fe50eb4255de8",
+          "text": ""
+        },
+        {
+          "id": "e1e2e3e4e5e6e7e8e9eaebecedeeeff0",
+          "nonce": "7172737475767778797a7b7c",
+          "sealed": "7172737475767778797a7b7c29c2e489ff732d91ff1d5162679364b20010433e41dc6c0702ac765afaf8d7515a3d1aa1a220a2cdb2b9dd2c52e9c92aeece153123f16c38893391d8c04330a7c3a719e28755d8a1cfa70c8481ac7c68bef4536fa3810fdea99a0a9e9a6e350b9698a6ba60ef510fda9c560088cccde65cc34141682ee68638bada4b794bfb1645a42a0efe20e9480d17978ae5d68db6d58c046f750b93167526b00368eed2e800b55210401cd0ac594d2cf19ed0e0c16c5cc5f619beb8614abf45a12b6b7fd954b15ce92a5f530134e8be495c8c7dd5cbbb5049389600fadb2e5e8cd205dec8cf618208c9059fd6c47c6baa0644fd003a7c04c44195323ba9f7e122a1fa3829139cf520dbb79b75ef19b167f1655cc1",
+          "text": "{\"kind\":\"sent\"}"
+        },
+        {
+          "id": "e2e3e4e5e6e7e8e9eaebecedeeeff0f1",
+          "nonce": "72737475767778797a7b7c7d",
+          "sealed": "72737475767778797a7b7c7da89fca3c3f7a96ab87a13a1b84d6d566ea92dbed685bf6c67059145616fbf638f26b05f7391393b952bf29be91a80a6c7b371d037ba9e17ae577ae910f34b39738b43b96c7e82d7c7fc423b6f6630303784db9925a00075a1c771ffa8e1aeb56612b336d60d8074c1be034179be252588e5524174e8f1db66d2f69af373198816a6cce4492293fabaae0748e85275155973a49a5eb3f52e2404eb084ad1513e018e978d184bfb02719920969588c8206fd26abac17ac6f8d1f42238a5a9cfd30cf09e9fd9e28871264362c1cbfe8905d2e5d08df3211fe2eb8b01177d0a3a9e5a55baddefd8937c1090ef04b9b8d8d7f92eb3bfbb844e7db5ebf8d481047c0c67686b2a3c2de440eded42989a95a7ea9",
+          "text": "été 2026 / 海.jpg"
+        },
+        {
+          "id": "e3e4e5e6e7e8e9eaebecedeeeff0f1f2",
+          "nonce": "737475767778797a7b7c7d7e",
+          "sealed": "737475767778797a7b7c7d7e69b504ce9d342adbd4ef737ce643c2eefc87ca61c71b72290e8730be38a71eaa7085526ecbc1073ff879fef067887ae4991c1235aa2353acef803dde0e003e429a3f577c3eb737fa7cff3cabdb0c7d00c5c84017e1f14f85bd16c6d3fd925437e6bf61791e0bf08dced2909c2edbb21d3b769363341f74bbf06208e0879d8ffdc7bd5e9fc8618871af61ceb823cdd2f07a1d38e2ade85440f36a01cb06a27646264cd8024d9ff1f819b84c5f20a1f94b32f7ff5ed38b6793b1e3c62d441bb9e76a5be75a2e25a53fc8f65582146ce503ce14c7bb7307cce94c931992c4f8ae497f10b4b693181c8700f7807834b818a55fc9a7c1a2a1c02685c214e5b7f5b904381a30667a917efc1d0534c522c81c0d2716895a85ca7cb84e25b1557169316083832ae9497233533f06594afad6a87d3b3220754da4bd67d2917ee9d6e69cacc12ff74759f209460e4f4533650bd218578dd76ac4586e98738c199f43d75185c8cc2bded404880dce64d40a8a11d63872a9a1d2dd8cf9e49b1e17bf42931bd8255b49a4e846cc688f203f8c2d19c1a1952080e3ae03a137b57f5f0d7d55f3ed6739751201ad624721648aa4e320f4fa46816632fe177526423c1863d419411afb4c07ccf996531b02fb004617fb1c119e25c0996d5b92379778b43db21ed232919bdf1cc29e9b8561f0e161a1f2f5f0ea8379262b8a60171ef2b7590619102f82bda2acf87cbc7de49aeaed4ec16cbb",
+          "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ],
+      "name": "ascii password",
+      "place_ids": [
+        {
+          "id": "0d0097f1081c8ceebf16359b4251672b",
+          "place": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+        },
+        {
+          "id": "86dbcf0c5a9b146ccfb6ba760989897f",
+          "place": "646f776e6c6f61647300000000000000"
+        },
+        {
+          "id": "cccbfa5f1e01e29307452b0486a33caf",
+          "place": "646f776e6c6f6164730000000000000f"
+        }
+      ],
+      "vault_key": "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+    },
+    {
+      "by_password": {
+        "login_proof": "c66b5f822ef9c663506191303da9b6ef98384e4c914407b69021dff48d9f9631",
+        "login_verifier": "313d249ee92455c63b6c769eeca4aa189c77774c2194332756b553eafddc57f2",
+        "nonce": "5152535455565758595a5b5c",
+        "password": "ﬁancée ① 密码",
+        "password_key": "5c3fc5b3f134edaa98592860f9d5f9b908d3b9fcf99678fb730db0191454cdce",
+        "password_nfkc": "fiancée 1 密码",
+        "password_stretched": "786a0a62f982353a423692f2fbd7f396ff7027d0559634832bee732af4c6f7cd",
+        "salt": "909192939495969798999a9b9c9d9e9f",
+        "wrapped_vault_key": "5152535455565758595a5b5c6ff2d1b1c7c2b105e8ab4e1f821bdb88395ec9466a1ad431e617abab455c798e58193853ffa72ce523df940f357d30f3"
+      },
+      "by_recovery": {
+        "code": "b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0",
+        "code_text": "WGZL-HNFV-W233-RON2-XO6L-3PV7-YDA4-FQ6E-YXDM-PSGJ-ZLF4-ZTOO-Z7IA",
+        "nonce": "6162636465666768696a6b6c",
+        "recovery_key": "9dc5c6ce62cd85f301a8553dac7e1b2355d6e0c10a4123901d3a636ca4a67f14",
+        "wrapped_vault_key": "6162636465666768696a6b6c56a2de359abb84d396c750177c76183476fef8867d43dfb3a22b11d393f8519ae3c9538ad3e087ce2afd5fa475bf1947"
+      },
+      "by_service": {
+        "kept_key": "6fff6f384df71c33fba3df112c5db2d56d5fe196e86a8f2641fecb70139282fc",
+        "nonce": "696a6b6c6d6e6f7071727374",
+        "secret": "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60",
+        "secret_text": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A",
+        "wrapped_vault_key": "696a6b6c6d6e6f7071727374967384e0fb49ec329b5e9be6a70f52d4eb5515b06cee76f555943ed57a19f0013ede8c85c38221d3fbf2af3b5e205721"
+      },
+      "id": "202122232425262728292a2b2c2d2e2f",
+      "id_text": "ICEiIyQlJicoKSorLC0uLw",
+      "item_ids": [
+        {
+          "id": "b1f59e5e25dc72cdf9b302ee0ee1d423",
+          "name": "c4c5c6c7c8c9cacbcccdcecfd0d1d2d3"
+        },
+        {
+          "id": "c0218f5a613168ed9cf41b4610815c9a",
+          "name": "c5c6c7c8c9cacbcccdcecfd0d1d2d3d4"
+        }
+      ],
+      "item_key": "e6b6217c1ca5632325e116a528ec0f4ecdf2ec43b828beb145eb3ba657a886f2",
+      "items": [
+        {
+          "id": "e4e5e6e7e8e9eaebecedeeeff0f1f2f3",
+          "nonce": "7475767778797a7b7c7d7e7f",
+          "sealed": "7475767778797a7b7c7d7e7fea87107a92bc8ed1a24d92908cf5702e6b11e52b7a52c9319a3bce1fec3d7b0c5136e62059bd162c98b693babf8405c30adae9bb12ab6475a63012660f51dae19e908791b108a15dcb835babb892ca83f4056c2e546efc1671d84d5bc531eaa08a99396a5fc54ceb4c089677ee9a609120c012bc3162f70268b7244a70b2a8736ab38f445ec3df6337170145e3bc1f4440547df1df651d048ccbc8c39c6c5219bc95b5c409f7ed2cc0759538b21fb5ad84382fac0fa017caea75ed3dd37bfad99166c1a6ad406743e6ad43adb00bddaaeca8c026449129f919b8a3fcb43e304dc053f74daf46709eb4a35a4c631edbd342d487feb4bc385c6d862681f3d5902c68dd4f5283512e0cdec86c5357a9f11c",
+          "text": ""
+        },
+        {
+          "id": "e5e6e7e8e9eaebecedeeeff0f1f2f3f4",
+          "nonce": "75767778797a7b7c7d7e7f80",
+          "sealed": "75767778797a7b7c7d7e7f80d8a17c60252fcc32fd2ca19cef4c72099612894ac5c3c8caf9c1ca84e8b182232e93ebe9ab43ed891cff3a3f0186f04d68770a5bf9c29c32178133d3f5232dc8269064bc51a8b932f3473cf6c1eb769d0dd6db399802d28a7bb725ec835571d0e17596f5d34b78d7d69a176734d437c562969650c30ae1ab12c469139732c76dc53136f8f450854f1ffd84ef49363c20575c34f1292a47a502a30fd583bf55338af792f845e6a21b3aa65b6ce119e3e23483e08bef581d29b3b3130ecee5b8374734bc6daa55c5b2df521953a90ba3fab7271afa97701e746e5afa61d742031a0c04914d8f6e518ed3951f62c99a727f634389d8c6e23c0021f51e8bba2bc98b062c9a11718eb92003cc9cda59cb847b",
+          "text": "{\"kind\":\"sent\"}"
+        },
+        {
+          "id": "e6e7e8e9eaebecedeeeff0f1f2f3f4f5",
+          "nonce": "767778797a7b7c7d7e7f8081",
+          "sealed": "767778797a7b7c7d7e7f808136fcbfd460ebff5a8a0ed0f5a0d7054e3ef6a31d27dc5754c90dcd23abee70f7f9fcde2ebdd94518be34dbe58322afffbb407acaadd8b992fce6e16aba6806506ee03b2e201e6b0db2177fa000273fa2d65b7a05a673f3c7f567603a8a41ddab15733f211a206b805beffc5ba1727b05ceaa25febf605060df30e1a56d5f750ba53b88e5e3856da4f0b86812b57f082a3b6f4c3fc7fdfe37fd3b8df48bb3bd0e47e7a2210de4ddb1f154c71da3ddb3c7582fdf7575567e9555c0058e2c75493e701c6b9dcbf8663021400cab140be7152a237be54073491a808a89936cc52c5c0f173048d0b42a2d2cb87819af0f6cd5c5db1cc4186f588ffaf33e483a285a05eddfe530860c0bfca38b342a05a5227c",
+          "text": "été 2026 / 海.jpg"
+        },
+        {
+          "id": "e7e8e9eaebecedeeeff0f1f2f3f4f5f6",
+          "nonce": "7778797a7b7c7d7e7f808182",
+          "sealed": "7778797a7b7c7d7e7f8081822fe6e85486c3e5b08fdf94d99468ad2aa81405ea9ec184528fa24b5f42f47855c5072dfdc672bef1d0877806e8362274ecc0c5970aa1ef8ead5e06a09b456638b606c34983191b6860d6441b21e084ebf60537ee7b2ec94836128ef571842831d688698a86b8acfa3bc7bd2e838d57b669f23a67b3150f350e6d5ef5648c58be53abeaf336c780fb350cb544a588aefae57231629f1029414fa98026eadbc0fd654223127be4fb544aaa81dae351fb44d54f7065d025b046da68d7f18170ed0427451ae72c2f8affe76fc99657d16e867fbad03460458f8ebdbb9edb17ad8054d3f2435f227ccf038f85c01aa26543be69171b28e2415a2b0e466d1343e0c68372709895f457548f16861a446492abbb2a8b0bb94f5e00bf0401e4ee310a41cc925730ef1d0689e8eecabd9f4a64a6fdf4e596c8a74f280c093fdecde2f0cd304ca0f1a78ff03827cf3e7909ffbd48d295a97eef93c64611135da333a8fe2a4cf06d114c4d245240617a12ba7309f41e535776a047cba1cb86515f6ae6f559f4b6b9140847c84ab39dcaf0b616a2c21bbe1a56d71298d38a3c5810a3390d0542b974d73acc9cfedc9c53f15ccdbae1ab4210bd8c9cde96a74d5e6d399c2d9c4851d5a08586a0f3b4ccf1ea5c2b3a88b506f0630ee30c1869c49e30da5ccad73c860ae185bdf906fad0ee5c0d09e4585cee3f670560f1dc23b29ca11d07fbff6a0895c8aede57207c90d1dc5c4133a7dd",
+          "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ],
+      "name": "password needing normalisation",
+      "place_ids": [
+        {
+          "id": "78f3c9f0edc75646e0b91d19474847fe",
+          "place": "d4d5d6d7d8d9dadbdcdddedfe0e1e2e3"
+        },
+        {
+          "id": "3f1c051967e01568b5a884c4880921f9",
+          "place": "646f776e6c6f61647300000000000000"
+        },
+        {
+          "id": "72840a4d510871ea2d477a7ec1c048f8",
+          "place": "646f776e6c6f6164730000000000000f"
+        }
+      ],
+      "vault_key": "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60"
+    },
+    {
+      "by_password": null,
+      "by_recovery": {
+        "code": "c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0",
+        "code_text": "YHBM-HRGF-Y3D4-RSOK-ZPGM-3TWP-2DI5-FU6U-2XLN-PWGZ-3LN5-ZXO6-37QA",
+        "nonce": "62636465666768696a6b6c6d",
+        "recovery_key": "2507c2eb28b883f4c2edfb89a291daa2298b59881c5e9483edb928d0b979e02f",
+        "wrapped_vault_key": "62636465666768696a6b6c6d202d26b549489b2d32c2af0b9b5191181fde9ef79ffbc168abea4fddc5981dc846282d98b3a1ffa0b0e8914f5176c121"
+      },
+      "by_service": {
+        "kept_key": "fddee690ac5deca8462733652bd9f076dd1a73eb1a30cf032bda58c7db98f093",
+        "nonce": "6a6b6c6d6e6f707172737475",
+        "secret": "5152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70",
+        "secret_text": "UVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3A",
+        "wrapped_vault_key": "6a6b6c6d6e6f707172737475b337f2700ae2c86f1e0b12534316df0d69511b55b6a89482511ebbb173f87b9d45a8a38c933c42dc9a4ef57ccef5ea78"
+      },
+      "id": "303132333435363738393a3b3c3d3e3f",
+      "id_text": "MDEyMzQ1Njc4OTo7PD0-Pw",
+      "item_ids": [
+        {
+          "id": "66e23f285c1755083d8dbf696915f8cf",
+          "name": "c8c9cacbcccdcecfd0d1d2d3d4d5d6d7"
+        },
+        {
+          "id": "b2d82edf094948db2dff93d68d1a58a9",
+          "name": "c9cacbcccdcecfd0d1d2d3d4d5d6d7d8"
+        }
+      ],
+      "item_key": "e3637f2a7a3fa49074701bbc6cbe145c6acae8b2343743dc11c446ad7fab2eb7",
+      "items": [
+        {
+          "id": "e8e9eaebecedeeeff0f1f2f3f4f5f6f7",
+          "nonce": "78797a7b7c7d7e7f80818283",
+          "sealed": "78797a7b7c7d7e7f8081828369190f3c63cca1113086d00137879a93b8d1a6d5064f5ea697205bea81bd723cc912c8c44200dcf0edd18300853cf2ea2e5eea01331cb157876061e4946fe81299cc02ff639c99b99f1eb7a24e6d81712185ab5ae89b02ed516a1360ef8021ddcd978bbed3de34e9c78853f5c2e09652497daffb5a90aeb7b416eb14db96bbb7a90ff18bdcf753bc482ba98bfa02cc3f8ab6f547fe1ffaf8535a508a3714768ca9af6ed79aadd9edc880754127370f8c7e4480a82938e7523e6f31730638863cee82548d46c75abc0a4691a0fc72436bce2316eb49065c55a4bcf1e57ca7793b35025d40f78daffe6f09b0705c764005c585fbc0fd25227085865774437b7f8e0cfd1d9983fc49d375ff86f068996653",
+          "text": ""
+        },
+        {
+          "id": "e9eaebecedeeeff0f1f2f3f4f5f6f7f8",
+          "nonce": "797a7b7c7d7e7f8081828384",
+          "sealed": "797a7b7c7d7e7f8081828384c030eb0bc3f67af7e651ebe9bc48b8eb26d132b64480fe7862c1b7f05340225aa2bc513db1233f0c5cb6e2741130fb750f74f742ad8e3d96d199a0de689461f5d8d15671a3f5a6ac2c13af7e2f985c1d59a584282b9eb5d1058a0cc4308a5a6a57c8897e51a5f1cd66dcfba75a631d83d0e369f38db52eab015b2a68094e1e36055290886dc15ad25074f171f0587b0e5cece380b917e985fc8627edc065efe01ce19774ec924bab87df9edbc7353c93b464e8e8f90e3573351884b0fa2d8acb6aef9f013c36df9f8d7484e6d22c59b2f71b1110e7074ab928a20e611b1f5445718030b303ff50e75f485b22aa47181e93719e4de123f58259443cdc651bd93f6d7af6fd1c23b9c5e58ba1f5074bb219",
+          "text": "{\"kind\":\"sent\"}"
+        },
+        {
+          "id": "eaebecedeeeff0f1f2f3f4f5f6f7f8f9",
+          "nonce": "7a7b7c7d7e7f808182838485",
+          "sealed": "7a7b7c7d7e7f8081828384856d764f1c8acf342dc7f5120ef4689c6b119a70edf94b3b70b9c4cba4689d655d4703e830c6804d137c1929d0f34c3e2db0afdb5b9338d0b1f5dc343a53d1fc155ae2a3b6b523be5c91685f9db6728bf83d3eaa75b0913bc47262472b09a7cf30eaddbd952bb91bbc64592284e58378a602c455cfffb720755ceafd28b5dc93af790052a9b7d5b6474fec6ed29317f31900bc41aa71a3e52e2bebcf609fa40ad8bb29386b4539924c86ba921c01fc91b5a56a22aaa969c8b87dac58ffed29971e4a4868528ac13452b6eb18e3757d4f2877fb9fdc7704ab352e97bc609dcb77115329a57cdce262a5ee7efab965bf69fbce3534b573402923043f190bb4d7a45c45102dace0ce150f9f8fadb40aa421e3",
+          "text": "été 2026 / 海.jpg"
+        },
+        {
+          "id": "ebecedeeeff0f1f2f3f4f5f6f7f8f9fa",
+          "nonce": "7b7c7d7e7f80818283848586",
+          "sealed": "7b7c7d7e7f808182838485865847be813a086e871314c131c9a62a30b1cc7fd84a269b661f1fed9bcc14cbf25796c21bd13827d0c7749c81ea891f80dc09874393fe12130624219c88651dd47b10dbae6cadd017efde953b872d66e488bde2a5d33ad8935a679963d51ec136acf0097d614b50caba1815a12bb439f9eca00d6c9a1fd9266102dd58c851d4c3475e2d89dd0173910cf2d63f23af558ec10b456ee6a376ef702402a400a1238894d01dea2b403e2a333175c4c107bd39bd65d3c8d43341219f21a5241f0e35defb36433f8bb9203a50e0b2a546b07dcbdc137bd3f61e26eefce270fbdb82e68f48bbc918a77f0acfd80d7410788b67b787ca62f8b4bae4c6e8239b6fe4dca481da83a895acaac7410d7c53674cda3245e015e7476c90892b512986ea9279ecd3db902f916011e6eb32da2955598f888df5ab4b57237945462f6489853b489c7b342ec5816a227b80ce9c19511cc51ff6dc75737711361041d3bd9e4ed8fb16c6b532f63bbfe45671887f7f04274427a4b1b85e5a2528892b626290830d9542376079cdb571abba09521b2b7e4db8dd25837afaf2a663875d9977903809f3dde3d509e8777ffb095148b298fe2a7fde5041ddd47039a2fc7fdd8e7bd2b5bb0c6e616f6d55828727762c19026d855edf4c38b9b1b7a98f33b090c9372aa7968338a88e473e3a9d90415e511286c0bc2d33f3d6ac332bf7247fcbb35c1dabfdbadf07e7284eb592bc992c877159548d657a",
+          "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ],
+      "name": "no password",
+      "place_ids": [
+        {
+          "id": "6ed44574193f254d0b755c9a87608f4d",
+          "place": "d8d9dadbdcdddedfe0e1e2e3e4e5e6e7"
+        },
+        {
+          "id": "8a2397e542631d6d0d1e67b772b3e8f3",
+          "place": "646f776e6c6f61647300000000000000"
+        },
+        {
+          "id": "7916d3d66c21e44a4701fe5b7563cc1b",
+          "place": "646f776e6c6f6164730000000000000f"
+        }
+      ],
+      "vault_key": "6162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80"
+    }
+  ],
+  "note": "Known answers for RuneDrop protocol v1, accounts: the keys a password and a recovery code give, the key an installation's secret gives for the copy the service keeps, the wrapped vault key, sealed vault items, the ids of items about something with a public name, and the ids of the account's own fixed places. Hex unless stated; item text is UTF-8.",
+  "protocol": 1
+}
