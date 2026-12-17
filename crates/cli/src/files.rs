@@ -1,4 +1,5 @@
-//! Account access with an API key, and the account's private My files drive.
+//! Account access with an API key, and the account's private Drive ("My files" in the
+//! protocol spec and the API).
 //!
 //! An API key starts by reading `/api/v1/account`. The reply holds the account id, the name of
 //! the current vault, the inbox public key sealed for the API key and, if the key has My files
@@ -122,7 +123,7 @@ impl Account {
     fn vault(&self) -> Result<&Vault, Error> {
         self.vault.as_ref().ok_or_else(|| {
             Error::Local(
-                "This API key may not read My files. Make one that may, on the account page."
+                "This API key may not read your Drive. Make one that may, on the account page."
                     .to_owned(),
             )
         })
@@ -581,7 +582,7 @@ impl<'a, T: Transport> Drive<'a, T> {
                 return Ok(Target::File(file.id.clone()));
             }
             return Err(Error::Local(format!(
-                "Nothing in My files is called {path}."
+                "Nothing in your Drive is called {path}."
             )));
         }
         Ok(if at.is_empty() {
@@ -915,12 +916,12 @@ impl<'a, T: Transport> Drive<'a, T> {
     pub async fn rename(&mut self, target: &Target, into: &str, name: &str) -> Result<(), Error> {
         if !fits_as_name(name) {
             return Err(Error::Local(format!(
-                "{name} cannot be a name in My files."
+                "{name} cannot be a name in your Drive."
             )));
         }
         match target {
             Target::Top => Err(Error::Local(
-                "The top of My files cannot be moved.".to_owned(),
+                "The top of your Drive cannot be moved.".to_owned(),
             )),
             Target::File(id) => {
                 let mut entry = self
@@ -955,7 +956,7 @@ impl<'a, T: Transport> Drive<'a, T> {
             match target {
                 Target::Top => {
                     return Err(Error::Local(
-                        "The top of My files cannot go in the Trash.".to_owned(),
+                        "The top of your Drive cannot go in the Trash.".to_owned(),
                     ));
                 }
                 Target::File(id) => files.push(id.clone()),
@@ -1094,7 +1095,7 @@ impl<'a, T: Transport> Drive<'a, T> {
             match target {
                 Target::Top => {
                     return Err(Error::Local(
-                        "The top of My files cannot be deleted.".to_owned(),
+                        "The top of your Drive cannot be deleted.".to_owned(),
                     ));
                 }
                 Target::File(id) => files.push(id.clone()),

@@ -17,11 +17,12 @@ use runedrop_core::manifest::{MAX_PATH_BYTES, MAX_PATH_DEPTH, MAX_SEGMENT_BYTES}
 /// Unicode bidi embedding, override and isolate controls (U+202A to U+202E, U+2066 to U+2069).
 /// The bidi controls can make a name display with a fake extension.
 fn forbidden(c: char) -> bool {
-    c.is_control()
-        || c == '\\'
-        || c == ':'
-        || ('\u{202A}'..='\u{202E}').contains(&c)
-        || ('\u{2066}'..='\u{2069}').contains(&c)
+    c.is_control() || c == '\\' || c == ':' || bidi(c)
+}
+
+/// The Unicode bidi embedding, override and isolate controls.
+fn bidi(c: char) -> bool {
+    ('\u{202A}'..='\u{202E}').contains(&c) || ('\u{2066}'..='\u{2069}').contains(&c)
 }
 
 /// Truncates `text` to at most `limit` bytes, on a char boundary.
@@ -232,6 +233,21 @@ pub fn local_path(folder: &Path, path: &str, windows: bool) -> Option<PathBuf> {
     out.starts_with(folder).then_some(out)
 }
 
+/// A name as it is safe to print: control characters and the bidi controls are written out as
+/// `\u{..}` escapes, so a name cannot move the cursor, recolour the terminal or reorder what
+/// is shown around it.
+pub fn shown(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_control() || bidi(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Whether a segment holds something never passed to a file system, whatever the manifest
 /// says: `/`, `\`, NUL, or any character [`forbidden`] rejects.
 fn forbidden_locally(segment: &str) -> bool {
@@ -307,6 +323,16 @@ mod tests {
         assert_eq!(clean_type("text plain"), None);
         assert_eq!(guess_type("Movie.MP4"), Some("video/mp4"));
         assert_eq!(guess_type("noextension"), None);
+    }
+
+    #[test]
+    fn a_name_is_printed_without_what_a_terminal_would_act_on() {
+        assert_eq!(shown("photos/a b.txt"), "photos/a b.txt");
+        assert_eq!(shown("C:\\x"), "C:\\x");
+        assert_eq!(shown("a\u{1b}[2Jb"), "a\\u{1b}[2Jb");
+        assert_eq!(shown("a\rb\n"), "a\\u{d}b\\u{a}");
+        assert_eq!(shown("exe.\u{202E}fdp"), "exe.\\u{202e}fdp");
+        assert_eq!(shown("\u{2066}x\u{9b}"), "\\u{2066}x\\u{9b}");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The `runedrop` binary: argument parsing and output on top of the `runedrop_cli` library.
 //!
-//! It sends and downloads RuneDrop links and manages My files from a terminal or a script. All
+//! It sends and downloads RuneDrop links and manages the account's Drive from a terminal or a script. All
 //! encryption and decryption happens locally, in the library.
 
 use std::io::{IsTerminal, Read, Write};
@@ -14,6 +14,7 @@ use clap::{Args, Parser, Subcommand};
 use runedrop_cli::api::{Api, Authorization};
 use runedrop_cli::files::{Account, Drive, Target, local_target};
 use runedrop_cli::key::{self, Source as KeySource};
+use runedrop_cli::names::shown;
 use runedrop_cli::net::Http;
 use runedrop_cli::receive::{self, Watch};
 use runedrop_cli::send::{self, Lifetime, Progress, Sent};
@@ -25,7 +26,7 @@ use zeroize::Zeroizing;
 #[command(
     name = "runedrop",
     version,
-    about = "Send and receive RuneDrop links, and use My files. Files are encrypted and decrypted on this computer.",
+    about = "Send and receive RuneDrop links, and use your Drive. Files are encrypted and decrypted on this computer.",
     after_help = "A key is made on the account page (runedrop.app/account), on a paid plan. Run `runedrop login` once, or give the key in RUNEDROP_KEY or with --key-file."
 )]
 struct Cli {
@@ -62,7 +63,7 @@ enum Command {
         /// The link, or its id.
         link: String,
     },
-    /// My files.
+    /// Your Drive: the files the account keeps for itself.
     #[command(subcommand)]
     Files(FilesCommand),
 }
@@ -101,12 +102,19 @@ struct SendArgs {
 #[derive(Args)]
 struct GetArgs {
     link: String,
-    /// Where to write the files.
-    #[arg(short, long, value_name = "FOLDER", default_value = ".")]
-    output: PathBuf,
-    /// Write over files that are there already.
+    /// Where to write the files. A link with several files or with folders gets a folder of
+    /// its own: this one, or a new `runedrop-...` folder in the current one.
+    #[arg(short, long, value_name = "FOLDER")]
+    output: Option<PathBuf>,
+    /// Write into a folder that has other things in it, and over files that are there already.
     #[arg(long)]
     force: bool,
+    /// Write names that start with a dot into a folder that has other things in it.
+    #[arg(long)]
+    hidden: bool,
+    /// Download without asking first. Needed when there is no terminal to ask on.
+    #[arg(short, long)]
+    yes: bool,
     /// Read the link's password from the first line of this file.
     #[arg(long, value_name = "FILE")]
     password_file: Option<PathBuf>,
@@ -126,7 +134,7 @@ enum FilesCommand {
     Put {
         #[arg(required = true)]
         paths: Vec<PathBuf>,
-        /// The folder of My files to put them in.
+        /// The folder of your Drive to put them in.
         #[arg(long, value_name = "FOLDER", default_value = "")]
         to: String,
     },
@@ -167,7 +175,7 @@ enum FilesCommand {
         #[arg(long)]
         password: bool,
     },
-    /// The share links of My files.
+    /// The share links of your Drive.
     Shares {
         #[arg(long)]
         json: bool,
@@ -716,21 +724,65 @@ async fn get(cli: &Cli, args: &GetArgs) -> Result<(), Error> {
             }
         }
     };
-    let total: u64 = opened.manifest.files.iter().map(|file| file.size).sum();
-    eprintln!("{} file(s), {}.", opened.manifest.files.len(), bytes(total));
-    std::fs::create_dir_all(&args.output)
-        .map_err(|error| Error::Local(format!("{}: {error}", args.output.display())))?;
     let options = receive::Options {
-        folder: &args.output,
+        folder: args.output.as_deref(),
         force: args.force,
+        hidden: args.hidden,
         windows: cfg!(windows),
     };
+    let plan = receive::plan(&opened, &options)?;
+    announce(&opened.manifest.files, &plan);
+    if !args.yes && !agreed()? {
+        return Err(Error::Local("Nothing was downloaded.".to_owned()));
+    }
     let meter = Meter::new("Receiving");
-    let paths = receive::download(&session.api, &link, &opened, &options, meter).await?;
-    for path in paths {
+    receive::download(&session.api, &link, &opened, &plan, meter).await?;
+    for path in &plan.paths {
         println!("{}", path.display());
     }
     Ok(())
+}
+
+/// Names listed before a download into a new or empty folder. Into a folder that has other
+/// things in it, every name is listed.
+const LISTED: usize = 20;
+
+/// Says what a link holds and where it will be written, before anything is downloaded.
+fn announce(files: &[runedrop_core::manifest::FileEntry], plan: &receive::Plan) {
+    let total: u64 = files.iter().map(|file| file.size).sum();
+    eprintln!("{} file(s), {}:", files.len(), bytes(total));
+    let listed = if plan.fresh { LISTED } else { files.len() };
+    for file in files.iter().take(listed) {
+        eprintln!("  {}  ({})", shown(&file.name), bytes(file.size));
+    }
+    if files.len() > listed {
+        eprintln!("  ... and {} more", files.len() - listed);
+    }
+    match plan.paths.as_slice() {
+        [path] => eprintln!("To be written to {}", path.display()),
+        _ => eprintln!("To be written into {}", plan.folder.display()),
+    }
+}
+
+/// Asks on the terminal whether to download. Only `y` or `yes` is a yes. Where there is no
+/// terminal nobody can answer, and the command line has to say `--yes`.
+fn agreed() -> Result<bool, Error> {
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return Err(Error::Local(
+            "There is no terminal to ask on. Give --yes to download without being asked."
+                .to_owned(),
+        ));
+    }
+    eprint!("Download? [y/N] ");
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .map_err(|error| Error::Local(format!("Could not read from the terminal: {error}")))?;
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
 }
 
 async fn files(cli: &Cli, command: &FilesCommand) -> Result<(), Error> {
@@ -988,7 +1040,7 @@ async fn files(cli: &Cli, command: &FilesCommand) -> Result<(), Error> {
         }
         FilesCommand::Unshare { link } => {
             drive.unshare(&id_of(link)).await?;
-            eprintln!("The link is stopped. The files stay in My files.");
+            eprintln!("The link is stopped. The files stay in your Drive.");
             Ok(())
         }
     }

@@ -1,4 +1,4 @@
-//! Uploads local files as a temporary or kept link, or as a file in My files.
+//! Uploads local files as a temporary or kept link, or as a file in the account's Drive.
 //!
 //! This matches what the site does in the browser. Every transfer gets a fresh link secret.
 //! The files are read once, in order, and each file's SHA-256 is computed while its chunks are

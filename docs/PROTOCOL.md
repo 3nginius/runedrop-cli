@@ -97,6 +97,16 @@ Consequences worth stating:
   same secret, a stored object has one valid decryption. This closes the AES-GCM weakness in which
   a crafted ciphertext decrypts to different files under different keys.
 
+**An id names one thing, once.** Everything a transfer's keys are made from is in its link: the
+id and `S`. Whoever was given the link can therefore make every token and key a second transfer
+under the same link would need. If the server let an id be used again after its transfer was
+gone, that person could upload files of their own under it, and everybody else who opened the
+link later would be handed those as the sender's, with nothing to tell them apart: they decrypt
+and verify under the link's own keys. So the server remembers the id of every transfer and share
+link that ended, the id alone, and refuses to make anything under it again (`409 exists`). The
+check is in the database itself, for every way a record is written or removed. Ids that ended
+before the service began to remember them (database layout 18) are not known to it.
+
 ## Content
 
 The files of a transfer, in manifest order, form one byte stream. It is cut into chunks of
@@ -596,7 +606,8 @@ never leave the worker.
 
 ### My files
 
-An account on a paid plan keeps its own files in My files. They are private: no link that
+An account on a paid plan keeps its own files in My files, which the site and the `runedrop`
+program call Drive. This document and the API keep the older name. They are private: no link that
 anyone else could use opens them, and the server hands them only to the account that keeps
 them. Names, folders and what the files hold stay with the account's keys.
 

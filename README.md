@@ -1,8 +1,8 @@
 # runedrop
 
 The command-line client for [RuneDrop](https://runedrop.app), end-to-end encrypted file sharing.
-Send files and folders as links from a terminal, download links, and work with My files, your
-private drive on a paid account. Files are encrypted and decrypted on your computer, and the
+Send files and folders as links from a terminal, download links, and work with your Drive, the
+private storage of a paid account. Files are encrypted and decrypted on your computer, and the
 server only ever stores ciphertext.
 
 It runs on Windows, macOS and Linux, on x86-64 and ARM64.
@@ -90,6 +90,24 @@ runedrop delete <link or id>                     # stop a link sent from this co
 Put a link in quotes when you download it. The part after `#` is the key, and without it the
 files can't be decrypted.
 
+### Downloading
+
+The names in a link are chosen by whoever sent it, so `get` shows them first, with where they will
+be written, and asks before it downloads anything. Where nobody can answer, as in a script, pass
+`--yes`.
+
+| Option | Effect |
+|---|---|
+| `-o <FOLDER>` | Where to write the files |
+| `--yes`, `-y` | Download without asking. Needed when there is no terminal |
+| `--force` | Write into a folder that has other things in it, and over files that are already there |
+| `--hidden` | Write names that start with a dot into a folder that has other things in it |
+| `--password-file <FILE>` | Read the link's password from a file |
+
+A link of one file is written into the folder you name, or the current one. A link of several
+files or of folders gets a folder of its own: the one you name with `-o`, or a new
+`runedrop-<start of the id>` folder in the current one.
+
 ### Sending
 
 | Option | Effect |
@@ -104,7 +122,7 @@ files can't be decrypted.
 
 A temporary link holds up to 5 GiB, and a kept one up to 100 GiB.
 
-### My files
+### Drive
 
 ```sh
 runedrop files ls [PATH]                         # --trash lists the Trash
@@ -124,7 +142,7 @@ after a number of downloads (`--downloads`) and have a password (`--password`).
 
 ### API keys
 
-Sending and My files need an API key, which comes with every paid plan. Downloading a link
+Sending and your Drive need an API key, which comes with every paid plan. Downloading a link
 doesn't. Make a key on your [account page](https://runedrop.app/account/), then run
 `runedrop login` once. The key is saved where only your user can read it:
 
@@ -153,8 +171,8 @@ A link's files are protected by symmetric cryptography alone. The one place publ
 cryptography appears is the note that adds a link sent by this program to your account's list:
 it is sealed with X25519 to a key only your account's vault can open. `--no-note` skips it.
 
-[`docs/PROTOCOL.md`](docs/PROTOCOL.md) has the full design, including accounts, My files and API
-keys, and what it does not protect against.
+[`docs/PROTOCOL.md`](docs/PROTOCOL.md) has the full design, including accounts, the Drive ("My files"
+there) and API keys, and what it does not protect against.
 
 ## Development
 

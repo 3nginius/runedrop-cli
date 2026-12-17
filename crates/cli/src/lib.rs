@@ -1,6 +1,6 @@
 //! Library behind the `runedrop` command-line tool.
 //!
-//! With one of an account's API keys it can send and download links and manage My files, using
+//! With one of an account's API keys it can send and download links and manage the account's Drive, using
 //! the API described in the API docs (runedrop.app/developers). Encryption and decryption happen
 //! locally with `runedrop-core`, the same core the website uses, so the server learns no more
 //! than it does from a browser. It never sees file contents, file names or keys in the clear.

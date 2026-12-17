@@ -33,7 +33,7 @@ use tokio::task::JoinHandle;
 use crate::Error;
 use crate::api::Api;
 use crate::layout::Layout;
-use crate::names::local_path;
+use crate::names::{local_path, shown};
 use crate::net::Transport;
 use crate::send::normalized;
 
@@ -100,7 +100,7 @@ impl Opened {
         })?;
         if manifest.files.len() != 1 || manifest.key.is_some() {
             return Err(Error::Damaged(
-                "A file of My files lists one file.".to_owned(),
+                "A file of the Drive lists one file.".to_owned(),
             ));
         }
         let objects = objects(&keys, &manifest, Some(sealed_size), None)?;
@@ -285,24 +285,106 @@ pub trait Watch: Send + Sync {
     fn slowed(&self, lifted: bool);
 }
 
+/// Where `get` may write, as given on the command line.
 pub struct Options<'a> {
-    pub folder: &'a Path,
-    /// Overwrite files that already exist.
+    /// The folder named with `-o`, if one was.
+    pub folder: Option<&'a Path>,
+    /// Write into a folder that has things in it, and over files that already exist.
     pub force: bool,
+    /// Write names that start with a dot into a folder that has things in it.
+    pub hidden: bool,
     /// Apply Windows file name rules.
     pub windows: bool,
 }
 
-/// The local path for each file of the link, checked before the download is counted. Existing
-/// files are only overwritten with `force`.
-pub fn destinations(opened: &Opened, options: &Options<'_>) -> Result<Vec<PathBuf>, Error> {
+/// Where the files of a link will go. Worked out before the download is counted, so that it
+/// can be shown first and a refusal costs nothing.
+#[derive(Debug)]
+pub struct Plan {
+    /// The folder the names of the file list are written below.
+    pub folder: PathBuf,
+    /// Whether that folder is new or empty.
+    pub fresh: bool,
+    /// One path per file, in the order of the file list.
+    pub paths: Vec<PathBuf>,
+}
+
+/// The folder a link with several files gets when none is named: `runedrop-` and the start of
+/// the link's id.
+pub fn own_folder(id: &TransferId) -> String {
+    let id = id.to_string();
+    format!("runedrop-{}", &id[..id.len().min(8)])
+}
+
+/// True if `folder` does not exist yet or holds nothing.
+fn is_fresh(folder: &Path) -> Result<bool, Error> {
+    match std::fs::read_dir(folder) {
+        Ok(mut entries) => Ok(entries.next().is_none()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(Error::Local(format!("{}: {error}", folder.display()))),
+    }
+}
+
+/// Decides where the files of a link are written.
+///
+/// The names in a file list are the sender's. Written next to other files they could land
+/// where programs look for things to run or read: a startup folder, `.ssh`, a settings file.
+/// So only a link of one plain file is written straight into the folder asked for. A link
+/// with several files, or with folders, goes into a folder of its own: the one named with
+/// `-o`, or `runedrop-<id>` in the current folder. If that folder already has things in it,
+/// `force` is needed. Names that start with a dot need `hidden` unless the folder is fresh.
+pub fn plan(opened: &Opened, options: &Options<'_>) -> Result<Plan, Error> {
+    let files = &opened.manifest.files;
+    let alone = files.len() == 1 && !files[0].name.contains('/');
+    let folder = match options.folder {
+        Some(folder) => folder.to_path_buf(),
+        None if alone => PathBuf::from("."),
+        None => PathBuf::from(own_folder(&opened.id)),
+    };
+    let fresh = is_fresh(&folder)?;
+    // Checks every name before any of them is put in a message or on the screen.
+    let paths = destinations(opened, &folder, options)?;
+    if !alone && !fresh && !options.force {
+        return Err(Error::Local(format!(
+            "{} has other things in it, and this link has several files or folders. \
+             Name a new folder with -o, or write into this one with --force.",
+            folder.display()
+        )));
+    }
+    if !fresh && !options.hidden {
+        let dotted = files
+            .iter()
+            .find(|file| file.name.split('/').any(|part| part.starts_with('.')));
+        if let Some(file) = dotted {
+            return Err(Error::Local(format!(
+                "The link wants to write {}, a hidden name, into {}, which has other things \
+                 in it. Name a new folder with -o, or allow it with --hidden.",
+                shown(&file.name),
+                folder.display()
+            )));
+        }
+    }
+    Ok(Plan {
+        folder,
+        fresh,
+        paths,
+    })
+}
+
+/// The local path below `folder` for each file of the link. Existing files are only
+/// overwritten with `force`.
+fn destinations(
+    opened: &Opened,
+    folder: &Path,
+    options: &Options<'_>,
+) -> Result<Vec<PathBuf>, Error> {
     let mut paths = Vec::with_capacity(opened.manifest.files.len());
     let mut seen = std::collections::HashSet::new();
     for file in &opened.manifest.files {
-        let path = local_path(options.folder, &file.name, options.windows).ok_or_else(|| {
+        let path = local_path(folder, &file.name, options.windows).ok_or_else(|| {
             Error::Damaged(format!(
                 "The file list names a file that cannot be written here: {}",
-                file.name
+                shown(&file.name)
             ))
         })?;
         // Manifest names are unique ignoring case, but adapting them to the local file system
@@ -324,16 +406,21 @@ pub fn destinations(opened: &Opened, options: &Options<'_>) -> Result<Vec<PathBu
     Ok(paths)
 }
 
-/// Downloads the files of an opened link into `options.folder` and returns their paths.
-/// Counts one download.
+/// Downloads the files of an opened link to the paths of `plan`. Counts one download.
 pub async fn download<T: Transport>(
     api: &Api<T>,
     link: &Link,
     opened: &Opened,
-    options: &Options<'_>,
+    plan: &Plan,
     watch: Arc<dyn Watch>,
-) -> Result<Vec<PathBuf>, Error> {
-    let paths = destinations(opened, options)?;
+) -> Result<(), Error> {
+    if plan.paths.len() != opened.manifest.files.len() {
+        return Err(Error::Local(
+            "The plan was made for another link.".to_owned(),
+        ));
+    }
+    std::fs::create_dir_all(&plan.folder)
+        .map_err(|error| Error::Local(format!("{}: {error}", plan.folder.display())))?;
     let auth = encoding::encode(&auth_token(&link.id, &link.secret)[..]);
     let mut body = json!({ "auth": auth });
     if let Some(proof) = opened.keys.password_proof() {
@@ -349,11 +436,10 @@ pub async fn download<T: Transport>(
         &auth,
         opened,
         sources,
-        &paths,
+        &plan.paths,
         &*watch,
     )
-    .await?;
-    Ok(paths)
+    .await
 }
 
 /// Fetches each object of `opened` from the matching URL in `urls` and writes its files to
