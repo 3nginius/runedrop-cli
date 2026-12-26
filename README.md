@@ -39,7 +39,7 @@ signature, then check your file against the sums. On Linux:
 
 ```sh
 echo 'releases@runedrop.app namespaces="file" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDUDzQbG9BQ3MPqkmVCY+1XtsSqzI/9RU7B3gb0Q2t8A' > runedrop-signers
-v=0.2.0
+v=0.2.1
 base=https://runedrop.app/downloads/cli/$v
 curl -fLO "$base/runedrop-$v-linux-x86_64" -O "$base/SHA256SUMS" -O "$base/SHA256SUMS.sig"
 ssh-keygen -Y verify -f runedrop-signers -I releases@runedrop.app -n file -s SHA256SUMS.sig < SHA256SUMS
@@ -55,8 +55,8 @@ and on the download page, so you can compare all three.
 On Linux and macOS:
 
 ```sh
-chmod +x runedrop-0.2.0-linux-x86_64
-sudo mv runedrop-0.2.0-linux-x86_64 /usr/local/bin/runedrop
+chmod +x runedrop-0.2.1-linux-x86_64
+sudo mv runedrop-0.2.1-linux-x86_64 /usr/local/bin/runedrop
 runedrop --version
 ```
 

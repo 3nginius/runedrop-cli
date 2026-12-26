@@ -242,6 +242,32 @@ the login proof says nothing about the password key. Someone who steals the serv
 can test guesses of a password, at the cost of one Argon2id run per guess; that is the limit of
 any password, and the reason the vault can be given a second way in that is not one.
 
+An account can also ask for a code mailed to its address when the password is entered in a
+browser it does not trust; until the code is entered the server hands out neither a session nor
+the wrapped vault key. The code proves the mailbox and nothing more: it takes no part in
+protecting the vault, so it does nothing against someone who holds the server's records, and
+keeps out someone who only has the password.
+
+An account that a Google account may sign in to can ask for a code from an authenticator app
+instead, in a browser it does not trust: after Google, and after the password if it has one. A
+new password by mail takes the code as well. Where codes by mail are on too, only the app is
+asked. The codes are those of RFC 6238 (HMAC-SHA-1, six digits, steps of 30 seconds) over a
+secret `T` of 20 random bytes that the server makes and shows once, for the app, along with 8
+backup codes that each work once in its place. The server keeps `T` sealed under a key of its
+own, and the backup codes only as keyed hashes:
+
+```
+authenticator key = KDF(S, "account-authenticator-key", A)
+seal(authenticator key, nonce, "runedrop/v1/authenticator-secret" ‖ 0x00 ‖ A, T)     48 bytes
+```
+
+The code proves that whoever signs in has the app, or a backup code, besides the Google account
+or the password, and nothing more. It takes no part in protecting the vault: `V` is wrapped as
+it was, and nothing about it is made from `T`. So it does nothing against someone who holds the
+server's records and `S`, who can make the codes as well; for an account whose key the service
+keeps, it is one more thing a sign-in takes before `V` is handed over. An installation without
+`S` offers no app.
+
 **The recovery code.** It is the owner's to turn on, in the account page, and off again. With
 the vault open and the password proven once more, the browser makes `R`, wraps `V` with its key
 and has the server store that copy. Making a new code replaces the copy the same way, and the old
@@ -286,7 +312,8 @@ site's privacy page:
   does. The server has it in memory for the length of that request, never writes it unwrapped
   and never logs it.
 - **Signing in is enough.** Whoever can sign in to the account opens its vault: through
-  Google, or by a code mailed to the account's address ("Changing or resetting the password").
+  Google, or by a code mailed to the account's address ("Changing or resetting the password"),
+  with a code from its authenticator app as well where it has one turned on.
 - **`S` is not in the database.** It is in the server's settings and in no backup of the
   database, so a copy of the database alone opens no vault. If `S` is lost, the copies cannot
   be opened by anyone, and such an account is one whose key is in no browser (below).
@@ -362,6 +389,17 @@ What those two pages offer (an account to a visitor, a plan to an account withou
 read from a second note, which the account page and My files write when they learn the plan,
 for any account, and logging out removes: `localStorage["runedrop.member"]`, one of `paid`,
 `free` or `member`. It names no account and is never sent.
+
+When the owner puts off what My files suggests to keep it safer (an authenticator app, to an
+account that signs in with Google; codes at sign-in, to another account with a password), a
+third note keeps it from being suggested again in that browser:
+`localStorage["runedrop.not-now"]`, the account's id and the names of what was put off,
+`sign-in-code` or `authenticator`. Logging out removes it, and it is never sent.
+
+A tab that leaves for Google so that its owner signs in again before setting up an authenticator
+app notes which part of the account page to open on the way back:
+`sessionStorage["runedrop.after-google"]`, the one word `authenticator`. The page reads it once
+when it loads and removes it, however the visit ended. It names no account and is never sent.
 
 **A browser without the key.** A browser that is signed in to an account without a password,
 where the service keeps no copy and no recovery code would bring the key, cannot open the vault
@@ -625,6 +663,11 @@ the transfer as private when it is made, and that never changes:
   token that the asking browser holds the key;
 - each download is counted against the plan's downloads, as a kept transfer's is.
 
+A reader also takes a file whose manifest carries a content key beside the list, as that of a share
+link to one file does ("Sharing files", below). It reads the file with that key in place of the
+derived one, and puts that key in a share link to it. A key on the file itself is refused. Nothing
+makes such a file yet: readers learn it first, so that they are ready when something does.
+
 **Its entry.** What the account knows of a file is sealed as a vault item, under the item id
 made from the file's id ("a thing with a public name"), and stored beside the file's record,
 not in the vault's list:
@@ -659,7 +702,9 @@ at the top too.
 to forget that moment; thirty days after it, the server deletes the file as its owner would.
 Until then the file counts toward the plan's storage. A folder put in the Trash takes along
 every file and folder in it, at the same moment, and its item records the moment. The server
-does not know which files went together; the entries say.
+does not know which files went together; the entries say. An account can have the password
+asked again before a browser deletes files for good (its setting `confirm_delete`), so that a
+session taken from a browser left open cannot; the Trash and its thirty days ask nothing more.
 
 **Sharing files.** A share link lets whoever holds it download one file of My files, or several,
 until the link ends, and the files themselves stay private. It looks like a transfer's link:
@@ -863,7 +908,8 @@ opening, or people could no longer open their vaults. Answers for something new 
   without a recovery code has its vault key with the service. Whoever holds the database and
   the installation's secret can read that vault and make items for it, and each link in it
   opens the files of its transfer. So can whoever signs in as the account, or reads the mail of
-  its address. A recovery code turned on, or a password set, ends this from then on; it does
+  its address and, where it has an authenticator app turned on, has the app or a backup code
+  too. A recovery code turned on, or a password set, ends this from then on; it does
   not take the key back from someone who had it before.
 - **A lost password, with no recovery code turned on or with the code lost too.** Nobody else
   holds a way into the vault, RuneDrop included. For an account that signs in with Google, has

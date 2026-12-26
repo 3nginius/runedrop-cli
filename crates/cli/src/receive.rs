@@ -81,14 +81,16 @@ pub struct Object {
 }
 
 impl Opened {
-    /// Content key of the first object. For a file in My files, this is the key a share link
-    /// to that file carries in its manifest.
+    /// Content key of the first object: the one its manifest carries, or else the one derived
+    /// from the secret. For a file in My files, a share link to it carries this key.
     pub fn content_key(&self) -> zeroize::Zeroizing<[u8; 32]> {
         zeroize::Zeroizing::new(*self.objects[0].key)
     }
 
     /// Opens a file from My files with its own transfer keys. Its manifest must list exactly
-    /// one file and carry no separate content key.
+    /// one file. If the account saved the file from a link instead of uploading it, the manifest
+    /// carries the content key it was encrypted under beside the list, as a share link to one
+    /// file does. A key on the file itself belongs to links to several files and is refused.
     pub fn file(
         id: TransferId,
         keys: TransferKeys,
@@ -98,7 +100,7 @@ impl Opened {
         let manifest = keys.open_manifest(sealed_manifest).map_err(|_| {
             Error::Damaged("The file's list does not open: it was changed.".to_owned())
         })?;
-        if manifest.files.len() != 1 || manifest.key.is_some() {
+        if manifest.files.len() != 1 || manifest.files[0].key.is_some() {
             return Err(Error::Damaged(
                 "A file of the Drive lists one file.".to_owned(),
             ));

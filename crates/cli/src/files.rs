@@ -1321,6 +1321,166 @@ mod tests {
         }
     }
 
+    /// A server and a storage that hold one file, and keep the share links made to it.
+    struct OneFile {
+        manifest: String,
+        object: Vec<u8>,
+        shared: std::sync::Mutex<Vec<Value>>,
+    }
+
+    impl Transport for OneFile {
+        async fn post(
+            &self,
+            path: &str,
+            _: Option<&str>,
+            body: bytes::Bytes,
+        ) -> Result<Reply, NoAnswer> {
+            let answer = match path {
+                "/api/v1/files/open" => {
+                    json!({ "manifest": self.manifest, "sealed_size": self.object.len() })
+                }
+                "/api/v1/files/unlock" => json!({ "url": "https://storage.test/file" }),
+                "/api/v1/shares" => {
+                    let body = serde_json::from_slice(&body).unwrap();
+                    self.shared.lock().unwrap().push(body);
+                    json!({})
+                }
+                other => panic!("{other} is not scripted"),
+            };
+            Ok(Reply {
+                status: 200,
+                body: answer.to_string().into(),
+                request_id: None,
+            })
+        }
+
+        async fn put(&self, _: &str, _: bytes::Bytes) -> Result<u16, NoAnswer> {
+            Err(NoAnswer::unsent("not scripted"))
+        }
+
+        async fn get(&self, _: &str, range: Option<(u64, u64)>, _: u64) -> Result<Reply, NoAnswer> {
+            let (from, to) = range.unwrap_or((0, self.object.len() as u64));
+            Ok(Reply {
+                status: if range.is_some() { 206 } else { 200 },
+                body: self.object[from as usize..to as usize].to_vec().into(),
+                request_id: None,
+            })
+        }
+    }
+
+    /// Someone who does not look at the progress of a download.
+    struct Nobody;
+
+    impl Watch for Nobody {
+        fn received(&self, _: u64, _: u64) {}
+        fn slowed(&self, _: bool) {}
+    }
+
+    /// A file the account saved from a link: its object is sealed under a key that its manifest
+    /// carries, not under the one its own secret gives.
+    #[tokio::test]
+    async fn a_saved_file_is_read_and_shared_with_the_key_its_manifest_carries() {
+        use sha2::{Digest, Sha256};
+        let content = b"kept from a link";
+        let key = [7; 32];
+        let own = Drawn::new(None).unwrap();
+        assert_ne!(own.keys.content_key(), &key);
+        let listed = |place: &str| {
+            let mut file = json!({
+                "name": "report.txt",
+                "size": content.len(),
+                "sha256": encoding::encode(&Sha256::digest(content)),
+            });
+            let mut manifest = json!({ "v": 1 });
+            match place {
+                "beside the list" => manifest["key"] = json!(encoding::encode(&key)),
+                _ => file["key"] = json!(encoding::encode(&key)),
+            }
+            manifest["files"] = json!([file]);
+            let manifest = Manifest::from_json(&manifest.to_string()).unwrap();
+            encoding::encode(&own.keys.seal_manifest(&manifest, random()).unwrap())
+        };
+        let object = runedrop_core::stream::ChunkCipher::new(&key)
+            .seal_all(content)
+            .unwrap();
+        let id = AccountId::from_bytes([1; 16]);
+        let account = Account {
+            id,
+            vault_name: String::new(),
+            vault: Some(Vault::new(
+                &id,
+                &runedrop_core::account::VaultKey::from_bytes([2; 32]),
+            )),
+            inbox: [0; 32],
+            key_name: String::new(),
+            access: Vec::new(),
+            key_expires_at: None,
+            plan: String::new(),
+            requests_per_hour: 0,
+        };
+        let mut saved = file(&own.id.to_string(), "report.txt", "", false);
+        saved.sealed_size = object.len() as u64;
+        saved.entry.as_mut().unwrap().key = own.key_text().as_str().to_owned();
+
+        let server = Arc::new(OneFile {
+            manifest: listed("beside the list"),
+            object: object.clone(),
+            shared: std::sync::Mutex::default(),
+        });
+        let api = Api::new(Arc::clone(&server), None);
+        let drive = |api| Drive {
+            api,
+            account: &account,
+            files: Vec::new(),
+            folders: Vec::new(),
+            shares: Vec::new(),
+            trash_days: 30,
+            now: 0,
+        };
+        let path = std::env::temp_dir().join(format!(
+            "runedrop-saved-{}.txt",
+            encoding::encode(&random::<6>())
+        ));
+        drive(&api)
+            .get(&saved, &path, false, &Nobody)
+            .await
+            .unwrap();
+        let read = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(read, content);
+
+        // The link lists the same key, so whoever it is given to opens the same object.
+        let (link, _) = drive(&api)
+            .share(
+                "https://runedrop.test",
+                &[("report.txt".to_owned(), &saved)],
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let link = receive::parse_link(&link, "https://runedrop.test").unwrap();
+        let sent = server.shared.lock().unwrap().remove(0);
+        let sealed = encoding::decode(sent["manifest"].as_str().unwrap()).unwrap();
+        let list = TransferKeys::derive(&link.id, &link.secret, None)
+            .unwrap()
+            .open_manifest(&sealed)
+            .unwrap();
+        assert_eq!(list.key, Some(encoding::encode(&key)));
+
+        // A key on the file itself is how links to several files list theirs, never a file here.
+        let server = Arc::new(OneFile {
+            manifest: listed("on the file"),
+            object,
+            shared: std::sync::Mutex::default(),
+        });
+        let api = Api::new(server, None);
+        let refused = drive(&api).get(&saved, &path, false, &Nobody).await;
+        assert!(matches!(refused, Err(Error::Damaged(_))));
+        assert!(!path.exists());
+    }
+
     fn folder(id: &str, name: &str, parent: &str, trashed: bool) -> Folder {
         Folder {
             id: id.to_owned(),
