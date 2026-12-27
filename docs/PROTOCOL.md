@@ -94,8 +94,10 @@ Consequences worth stating:
   which the server never had.
 - Someone who holds the link can guess passwords only by asking the server, which rate-limits.
 - Because exactly one auth token matches a stored verifier, and the content key derives from the
-  same secret, a stored object has one valid decryption. This closes the AES-GCM weakness in which
-  a crafted ciphertext decrypts to different files under different keys.
+  same secret, a stored object has one valid decryption for whoever holds its link. This closes the
+  AES-GCM weakness in which a crafted ciphertext decrypts to different files under different keys.
+  Where links with keys of their own lead to one object, the property is each link's ("Sharing
+  files" and "Saving a shared file", below).
 
 **An id names one thing, once.** Everything a transfer's keys are made from is in its link: the
 id and `S`. Whoever was given the link can therefore make every token and key a second transfer
@@ -651,7 +653,8 @@ them. Names, folders and what the files hold stay with the account's keys.
 
 **A file** is a transfer of exactly that one file, made the way a kept transfer is (with the
 session, counted against the plan, stored apart from what expires), with its own random id and
-secret `S`. Its keys, its content and its manifest are those of any transfer; the manifest lists
+secret `S`. Its keys, its content and its manifest are those of any transfer, unless it was saved
+from somebody's link ("Saving a shared file", below); the manifest lists
 the one file under the name it had when it was uploaded, without a folder. The server records
 the transfer as private when it is made, and that never changes:
 
@@ -665,8 +668,8 @@ the transfer as private when it is made, and that never changes:
 
 A reader also takes a file whose manifest carries a content key beside the list, as that of a share
 link to one file does ("Sharing files", below). It reads the file with that key in place of the
-derived one, and puts that key in a share link to it. A key on the file itself is refused. Nothing
-makes such a file yet: readers learn it first, so that they are ready when something does.
+derived one, and puts that key in a share link to it. A key on the file itself is refused. Such a file
+is one that was saved from a link ("Saving a shared file", below).
 
 **Its entry.** What the account knows of a file is sealed as a vault item, under the item id
 made from the file's id ("a thing with a public name"), and stored beside the file's record,
@@ -683,7 +686,8 @@ not in the vault's list:
 
 `data` is at most 1 KiB here. The server gives the sealed bytes back with the list of files and
 replaces them when the file is renamed or moved; the item's binding to the file's id keeps it from
-putting one file's entry on another. An upload that is not finished has an entry without `set`.
+putting one file's entry on another. An upload that is not finished has an entry without `set`,
+and so has a saved file that no reader has read whole yet.
 
 **A folder** is a vault item too, stored in a list of the account's folders under 16 random bytes
 that are the folder's id:
@@ -782,6 +786,154 @@ against the plan, listed by size and date for their owner to delete; their keys 
 the old vault, and a share link already handed out keeps working for whoever holds it until it
 is stopped.
 
+### Saving a shared file
+
+Someone who is given a link can keep its files in their own My files without downloading them and
+uploading them again, and without the service storing the same bytes twice. The stored object stays
+the one it is. What is made anew is a second file record that names it, with keys of its own around
+the one key that opens it. In this section the *uploader* is the account that stored the object, and a
+*saver* one that saved it.
+
+**What the browser makes.** A saver needs a plan or credit and an open vault. For each file it wants of
+the link, its browser draws a new id and a new secret `S'`, as for an upload, and makes from them what
+every file of My files has: an auth token, an owner token, a meta key. It then seals
+
+- a **manifest** of that one file, under the new meta key, with the file's name (without folders),
+  its size, its fingerprint and, beside the list, the object's content key:
+
+  ```json
+  {"v":1,"files":[{"name":"report.pdf","size":5,"sha256":"…"}],"key":"<the content key, base64url>"}
+  ```
+
+  That is the key a reader of the link would decrypt the file with: the one its manifest carries, or
+  else the one derived from the link and the password;
+- an **entry**, under the saver's vault key, as for any file, whose `key` is the new secret. It has no
+  `set`: the fingerprint is so far only what the link says. The first reader that has read the whole
+  file and found the fingerprint right adds `set`. Without it, My files never takes the file for one
+  that need not be uploaded again.
+
+The content key `S'` would give is never used. Nothing is encrypted again, so no key and nonce are
+used twice. From here on the file needs neither the link nor its password.
+
+**The object's key check.** One object can be built to open as two different files under two keys
+("What the server stores and checks", above). A saver keeps what their own link showed them, whatever
+else the object opens as. So that the records can tell a link under another key apart, an object that
+can be saved has one declared key, and is saved under no other:
+
+```
+key check = SHA-256("runedrop/v1/object-key" ‖ 0x00 ‖ content key)
+```
+
+The browser that makes a link which can be saved from sends it for each file. The first value an
+object is given stays, and it is the uploader's: nobody else has a record of the object, and so a
+link to it, before there is one. A saver's browser sends the value of the key it was given, and the
+server refuses a save, or another link that can be saved from, whose value differs. The server
+returns the value to nobody. For a reported link the operator's page computes the value of its key
+and the server answers whether it is the same or another; the answer goes into the papers. The value
+says nothing about a content key, which is 32 random-looking bytes. Where that key
+depends on a password, somebody with both the link and a stolen database could test guesses against
+it, as they already can against the verifier of the password proof.
+
+**What the browser sends.** One request with the saver's session, or an API key that may write, and:
+the link's id, its auth token and its password proof if it has one; the mark of the vault; and for
+each file its *position in the link's list*, the new id, the new tokens, the key check, the sealed
+manifest and the sealed entry. At most 500 files go in one request, and all of them are saved or none.
+It never sends the link's secret, a content key, or the name of an object. Which object a position
+stands for is the server's to look up, so that nobody can save what their link does not open.
+
+**What the server checks,** in one step with writing the records:
+
+- everything it checks before it gives out a download address for that link: token, password proof
+  (under the same lock), the end, a block, the Trash, the hold after a plan's end;
+- that the link may be saved from (below), and the key check;
+- that the account does not keep this object already, as its uploader or as a saver. The answer then
+  names the file it has, so a request sent twice saves once. Only records the account still keeps
+  count here: one that was deleted while evidence is held is as gone for this answer as for every
+  other;
+- the saver's plan and vault, the number of files, the room for the full stored size of each, and the
+  hourly allowance for uploads, of which each saved file uses one.
+
+**Which links can be saved from.** Share links to files of My files, and links to kept transfers of
+one file. The server cannot count the files in a sealed manifest: that a kept transfer of several
+files is not saved is the page's doing, and a program that saves one makes a record that readers
+refuse. Transfers that expire cannot be saved from.
+
+The sender decides for each link, and the server holds to it. A link made before this existed cannot
+be saved from: its sender was told that deleting the file removes it. A link with a download limit
+cannot either. This is a rule of the service and not of the cryptography: whoever can download a file
+can also upload it again.
+
+**What a save counts as.** One download in the link's own count, so that its sender sees that the
+files were taken. No bytes against the sender's plan, since none are read. For the saver:
+
+- the full stored size of each file counts toward what the plan keeps, as if it had been uploaded;
+- a saved file does *not* raise what the plan may download. The server keeps a second sum for that, of
+  the files the account uploaded itself. Fetching a saved file counts against the saver's downloads
+  like any other. This stays so after the uploader has deleted the file: a limit that rose at that
+  moment would tell every saver of it.
+
+**Reading and sharing a saved file.** A reader that finds `key` in the manifest of a file of My files
+uses it in place of the content key it derived, as it does for a share link to one file. A share link
+to a saved file carries the key from that manifest, not the derived one. The size and the fingerprint
+are checked as always, for the first time when the whole file is first read. Playing a video reads
+pieces, whose tags are checked and whose fingerprint is not.
+
+Readers from before this get it wrong. `runedrop` up to 0.2.0 refuses such a file as damaged, and the
+site's page would put the derived key in a share link, which then opens nothing. So readers that know
+saved files are released first, and saving is offered only after that.
+
+**One object, several records.** The server keeps to these rules:
+
+1. *The last record takes the object along.* Removing the last record and marking the object as going
+   are one step. Going is final: a going object is not saved, not moved to another store and not set
+   aside, and a copy of it that was under way is given up. The mark stays, and the sweep tries again,
+   until every store the object lay in has confirmed that it is gone. While a hold on the object is
+   open, the last record goes without it: the object is set aside, and is going when its last hold
+   ends.
+2. *Owners are apart.* What an account does with its file (rename, move, Trash, delete, share, let its
+   plan end) changes nothing for any other account's file.
+3. *A block is on the object.* It stops every record and every link that leads to it. The records stay
+   listed, as blocked. The block ends when the last hold that asked for it is released, and then
+   everything works as before. When the last hold on the object has ended and a block still stands,
+   because a hold ran out without being released, the object goes with all its records. So it does
+   when an operator removes the file, which ends its holds. Each account that still keeps a record
+   is told, unless telling is forbidden for the object or for one of the accounts that keep it. An
+   account whose record was withdrawn is never told: for it the file was gone long before.
+4. *A hold is on the object,* whichever record or link it was begun for, and the object stays while one
+   is open. An object can have several, one for each report or request, each with the record it was
+   begun for; a second one is not taken for more of the first. A hold covers two records besides: the
+   uploader's, if there still is one, and the one whose link was reported. If either account deletes
+   its file or itself, that record is withdrawn and not removed: gone for everybody, and kept for the
+   hold. What the service knows of those two accounts is written down with the hold. Any other saver's record goes when that saver deletes it, and nothing
+   about them is written down. A hold on an account covers that account's records, which are withdrawn
+   and not removed, and the objects they name. It covers no other account's record, and writes
+   down nothing about the uploaders of what the account saved.
+5. *Set aside only when nobody may fetch it.* A held object is moved out of reach of the addresses
+   handed out for it when it is blocked, or when no account is left that may fetch it, and not before.
+6. *A place is written down once,* for the object and not for each record. So is a move.
+7. *A report notes what it names when it arrives:* the object of each file its link opens, and the
+   link's sealed manifest. Whoever deletes a link after it was reported does not take the operator's
+   way to the file along, as long as another record keeps the object. The note holds nothing: an
+   object still goes with its last record until an operator begins a hold. The note, the manifest and
+   the link's key go together: when the report is dealt with, or with the evidence if a hold on the
+   object is open then. A report about a link that has already ended finds nothing.
+
+**When the sender deletes the file,** or their plan or account ends, their links stop and their space is
+free. Accounts that saved it keep it. With no saver left, the object is deleted in the same step, as
+today. The page says this where a link is made and where a file is deleted, and says it the same way
+whether or not anybody saved the file.
+
+**Considered, and not chosen.**
+
+- *A copy of the object for each saver,* made inside the store. It needs none of the seven rules, and a
+  delete would stay the end of the bytes. It stores the same bytes once for every saver, though, which
+  is what saving is meant to avoid.
+- *Finding equal files of different uploaders.* It takes keys made from the content, and then anyone
+  who has a file can find out whether somebody stores it here.
+- *Not recording which object an account's file names.* The server has to delete files when a plan
+  ends, block them after a report and count them, with the owner's browser closed. It cannot do that
+  with a name only the browser can read.
+
 ### API keys
 
 An account on a paid plan, or with credit, may give programs keys of their own (API v1,
@@ -868,7 +1020,7 @@ rest, and work again when it has one.
 ## Test vectors
 
 `crates/core/tests/vectors/v1.json` holds, for fixed inputs: every derived key and verifier, the
-intermediate Argon2id salt and output, sealed chunks, hashes of sealed streams at the chunk
+check value of each content key, the intermediate Argon2id salt and output, sealed chunks, hashes of sealed streams at the chunk
 boundaries, and sealed manifests. Byte `i` of every test plaintext is `i mod 251`.
 `v1-account.json` holds the same for accounts: the Argon2id output, login proof, verifier and
 password key for a password, a recovery code as text and its key, both wrapped copies of the

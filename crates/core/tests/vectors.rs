@@ -121,6 +121,7 @@ fn compute() -> Value {
             "password_proof": k.password_proof().map(|p| hex(p)),
             "password_verifier": k.password_proof().map(|p| hex(&transfer::verifier(p))),
             "content_key": hex(k.content_key()),
+            "key_check": hex(&transfer::key_check(k.content_key())),
             "meta_key": hex(k.meta_key()),
         }));
 

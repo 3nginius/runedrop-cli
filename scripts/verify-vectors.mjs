@@ -44,6 +44,7 @@ const stretch = (password, salt) =>
   new Uint8Array(argon2Sync('argon2id', { message: Buffer.from(password, 'utf8'), nonce: salt, memory: 64 * 1024, passes: 3, parallelism: 1, tagLength: 32 }));
 
 const verifier = (token) => sha256(Buffer.from('runedrop/v1/verifier\0'), token);
+const keyCheck = (contentKey) => sha256(Buffer.from('runedrop/v1/object-key\0'), contentKey);
 
 function chunkNonce(index, last) {
   const nonce = new Uint8Array(12);
@@ -103,6 +104,7 @@ vectors.transfers.forEach((t, n) => {
   same(`${at} password proof`, d.proof && hex(d.proof), t.password_proof);
   same(`${at} password verifier`, d.proof && hex(verifier(d.proof)), t.password_verifier);
   same(`${at} content key`, hex(d.content), t.content_key);
+  same(`${at} key check`, hex(keyCheck(d.content)), t.key_check);
   same(`${at} meta key`, hex(d.meta), t.meta_key);
 });
 
@@ -315,6 +317,7 @@ if (!process.argv.includes('--no-wasm')) {
     same(`${at} auth token`, hex(keys.authToken), t.auth_token);
     same(`${at} password proof`, keys.passwordProof ? hex(keys.passwordProof) : null, t.password_proof);
     same(`${at} content key`, hex(keys.contentKey), t.content_key);
+    same(`${at} key check`, hex(wasm.keyCheck(keys.contentKey)), t.key_check);
 
     for (const c of vectors.chunks.filter((c) => c.transfer === n)) {
       same(`${at} seal chunk ${c.index}`, hex(keys.sealChunk(c.index, c.last, unhex(c.plaintext))), c.sealed);

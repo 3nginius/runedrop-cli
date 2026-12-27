@@ -185,6 +185,13 @@ impl TransferKeys {
     }
 }
 
+/// The check value of a content key: what the server compares when a shared file is saved, so
+/// that an object is saved under one key only.
+#[wasm_bindgen(js_name = keyCheck)]
+pub fn key_check(content_key: &[u8]) -> Result<Vec<u8>, JsError> {
+    Ok(transfer::key_check(&array::<KEY_LEN>(content_key)?).to_vec())
+}
+
 /// Incremental SHA-256, for a file's fingerprint in the manifest. WebCrypto's `digest` needs the
 /// whole input in memory at once, which does not work for files of many gigabytes.
 #[wasm_bindgen]

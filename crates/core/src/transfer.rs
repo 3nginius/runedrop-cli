@@ -153,6 +153,19 @@ pub fn verifier(token: &[u8]) -> [u8; VERIFIER_LEN] {
     hash.finalize().into()
 }
 
+/// The check value of a content key, which the server keeps for an object that others may save.
+///
+/// `key_check(key) = SHA-256("runedrop/v1/object-key" ‖ 0x00 ‖ key)`. One object can be built to
+/// open as different files under different keys, so it may be saved under one declared key only
+/// (PROTOCOL.md, "The object's key check"). The value gives nothing away about the key, which is
+/// 32 bytes no one can guess, and cannot be taken for a [`verifier`], whose label differs.
+pub fn key_check(content_key: &[u8; KEY_LEN]) -> [u8; VERIFIER_LEN] {
+    let mut hash = Sha256::new();
+    hash.update(b"runedrop/v1/object-key\0");
+    hash.update(content_key);
+    hash.finalize().into()
+}
+
 /// Checks a presented token against a stored verifier in constant time.
 pub fn verify(token: &[u8], stored: &[u8; VERIFIER_LEN]) -> bool {
     token.len() == TOKEN_LEN && bool::from(verifier(token).ct_eq(stored))
