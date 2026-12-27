@@ -853,10 +853,10 @@ stands for is the server's to look up, so that nobody can save what their link d
 - the saver's plan and vault, the number of files, the room for the full stored size of each, and the
   hourly allowance for uploads, of which each saved file uses one.
 
-**Which links can be saved from.** Share links to files of My files, and links to kept transfers of
-one file. The server cannot count the files in a sealed manifest: that a kept transfer of several
+**Which links can be saved from.** Share links to files of My files, and links to transfers of one
+file, kept or not. The server cannot count the files in a sealed manifest: that a transfer of several
 files is not saved is the page's doing, and a program that saves one makes a record that readers
-refuse. Transfers that expire cannot be saved from.
+refuse.
 
 The sender decides for each link, and the server holds to it. A link made before this existed cannot
 be saved from: its sender was told that deleting the file removes it. A link with a download limit
@@ -864,7 +864,8 @@ cannot either. This is a rule of the service and not of the cryptography: whoeve
 can also upload it again.
 
 **What a save counts as.** One download in the link's own count, so that its sender sees that the
-files were taken. No bytes against the sender's plan, since none are read. For the saver:
+files were taken; it moves the end of a transfer that lasts while it is downloaded, as a download
+does. No bytes against the sender's plan, since none are read. For the saver:
 
 - the full stored size of each file counts toward what the plan keeps, as if it had been uploaded;
 - a saved file does *not* raise what the plan may download. The server keeps a second sum for that, of
@@ -923,8 +924,37 @@ free. Accounts that saved it keep it. With no saver left, the object is deleted 
 today. The page says this where a link is made and where a file is deleted, and says it the same way
 whether or not anybody saved the file.
 
+**Links that expire.** A transfer that expires is saved from like a kept one: the saver's record names
+the transfer's own object, at once, and nothing is copied. Its sender gives the key check when the
+transfer is made. The seven rules hold for it as they stand. The transfer has no account, and nothing
+says who sent it, before and after. Its own record stands where the uploader's does in rule 4: a hold
+on the object covers it, and when the transfer ends meanwhile the record is withdrawn and not removed.
+
+The transfer still ends when it would have, by its time or its sender's hand: its record goes, and the
+link with it. What a saver keeps does not. Two things follow.
+
+- *Where the object lies.* An object is stored under `tmp/` while the transfer it was sent as lasts, and
+  its class is the object's and not the record's: a saver's record is kept and its object may still lie
+  there. Once that transfer has ended and a saver's file names the object, the server moves it, sealed
+  as it is, to where kept files lie, under `keep/` and the same id. That is done once in the object's
+  life, by the steps every move takes: the copy is whole before the record of the object changes, and
+  what it leaves behind is deleted when the last address handed out for it has run out, or at once
+  when nobody may fetch the object any more. The saver's file can be fetched before, during and after.
+  A hold changes nothing about when the object moves: a transfer that is held and has ended is gone
+  for everybody, and the address a saver is handed must not tell them of the hold. An object that no
+  saver keeps any more, and that only a hold still needs, stays where it lies.
+- *How much one account may save so.* Where kept files lie in another store than transfers that expire,
+  the bytes of that move pass through the server; where one store holds both, the store copies them
+  itself. Either way an account can save as many bytes a day from links that expire as one visitor
+  can send in a day (five of the largest transfers). Every save from such a link counts, whether or
+  not its object is ever moved. A file the account has already counts nothing. Until an object has
+  been moved, its bytes count against the room that transfers without a plan share.
+
 **Considered, and not chosen.**
 
+- *A copy in the store for kept files at the first save from a link that expires.* It stores the bytes
+  twice while the link lasts, a save has to wait for it and can fail when the link ends first, a block
+  has to reach two objects, and the sender could tell a first save from a later one by its time.
 - *A copy of the object for each saver,* made inside the store. It needs none of the seven rules, and a
   delete would stay the end of the bytes. It stores the same bytes once for every saver, though, which
   is what saving is meant to avoid.
