@@ -24,6 +24,7 @@ use aes_gcm::aead::{Aead, Payload};
 
 use crate::Error;
 use crate::kdf::KEY_LEN;
+use crate::manifest::MAX_FILES;
 use crate::sealed::{self, NONCE_LEN, TAG_LEN};
 
 /// Plaintext bytes in every chunk except the last (1 MiB).
@@ -83,6 +84,62 @@ pub fn plaintext_len(sealed_len: u64) -> Result<u64, Error> {
         return Err(Error::TooLarge);
     }
     Ok(plain)
+}
+
+/// What a transfer whose files are sealed apart may be stored as beyond the largest single
+/// stream: one more tag for each of the 999 files a manifest can list after the first.
+pub const APART_SLACK: u64 = 16 * 999;
+const _: () = assert!(APART_SLACK == TAG_LEN as u64 * (MAX_FILES as u64 - 1));
+
+/// Whether a transfer whose files are sealed apart can have this stored size: at least the two
+/// tags of two empty files, and at most the largest single stream and [`APART_SLACK`].
+///
+/// This is all the server can ask of the size, since it never learns the files' sizes. A reader
+/// has them from the manifest, and holds the object to their sum ([`apart_len`]).
+pub fn is_apart_len(sealed: u64) -> bool {
+    let most = sealed_len(MAX_PLAINTEXT_BYTES).expect("the limit itself is allowed");
+    (2 * TAG_LEN as u64..=most + APART_SLACK).contains(&sealed)
+}
+
+/// Where one file's sealed stream lies in the object of a transfer whose files are sealed apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    /// Offset of the stream's first byte in the object.
+    pub begins: u64,
+    /// The stream's stored size: that of the file sealed as a stream of its own.
+    pub stored: u64,
+}
+
+/// Where each file of a transfer sealed apart lies, for files of these plaintext sizes in
+/// manifest order: one after another, with nothing between them.
+///
+/// Fails for fewer than two files or more than a manifest can list, and with
+/// [`Error::TooLarge`] when the files hold more than [`MAX_PLAINTEXT_BYTES`] together.
+pub fn places(sizes: &[u64]) -> Result<Vec<Place>, Error> {
+    if !(2..=MAX_FILES).contains(&sizes.len()) {
+        return Err(Error::InvalidLength);
+    }
+    let mut plain: u64 = 0;
+    let mut begins = 0;
+    let mut out = Vec::with_capacity(sizes.len());
+    for &size in sizes {
+        plain = plain
+            .checked_add(size)
+            .filter(|total| *total <= MAX_PLAINTEXT_BYTES)
+            .ok_or(Error::TooLarge)?;
+        let stored = sealed_len(size)?;
+        out.push(Place { begins, stored });
+        begins += stored;
+    }
+    Ok(out)
+}
+
+/// Stored size of a transfer whose files are sealed apart: the sum of its files' stored sizes.
+/// Fails as [`places`] does.
+pub fn apart_len(sizes: &[u64]) -> Result<u64, Error> {
+    let places = places(sizes)?;
+    let last = places.last().expect("at least two");
+    Ok(last.begins + last.stored)
 }
 
 /// Nonce for the chunk at `index`. `last` marks the final chunk of the stream.
@@ -243,6 +300,64 @@ mod tests {
                 "plaintext_len({bad})"
             );
         }
+    }
+
+    #[test]
+    fn files_sealed_apart_lie_one_after_another() {
+        let m = CHUNK_SIZE as u64;
+        let sizes = [5, 0, m + 123, m, 33];
+        let places = places(&sizes).unwrap();
+        let mut at = 0;
+        for (place, &size) in places.iter().zip(&sizes) {
+            assert_eq!(place.begins, at);
+            assert_eq!(place.stored, sealed_len(size).unwrap());
+            at += place.stored;
+        }
+        assert_eq!(apart_len(&sizes), Ok(at));
+        assert_eq!(at, 21 + 16 + (m + 123 + 32) + (m + 16) + 49);
+        // 16 bytes more for each file after the first than one stream of the same bytes has,
+        // when no chunk boundary falls inside a file.
+        assert_eq!(apart_len(&[5, 0, 33]), Ok(sealed_len(38).unwrap() + 2 * 16));
+        // Two files of a whole chunk each are stored in as many bytes as one stream of both.
+        assert_eq!(apart_len(&[m, m]), sealed_len(2 * m));
+
+        // Two files at least, a thousand at most, and no more bytes than a transfer holds.
+        assert_eq!(apart_len(&[]), Err(Error::InvalidLength));
+        assert_eq!(apart_len(&[7]), Err(Error::InvalidLength));
+        assert_eq!(apart_len(&[0, 0]), Ok(32));
+        assert_eq!(apart_len(&vec![0; 1000]), Ok(16_000));
+        assert_eq!(apart_len(&vec![0; 1001]), Err(Error::InvalidLength));
+        assert_eq!(apart_len(&[MAX_PLAINTEXT_BYTES, 1]), Err(Error::TooLarge));
+        assert_eq!(apart_len(&[u64::MAX, 1]), Err(Error::TooLarge));
+        assert_eq!(apart_len(&[u64::MAX, u64::MAX]), Err(Error::TooLarge));
+    }
+
+    #[test]
+    fn the_stored_size_of_files_sealed_apart_has_bounds_and_they_are_met() {
+        let most = sealed_len(MAX_PLAINTEXT_BYTES).unwrap();
+        assert_eq!(APART_SLACK, 15_984);
+        for refused in [0, 16, 31, most + APART_SLACK + 1, u64::MAX] {
+            assert!(!is_apart_len(refused), "{refused}");
+        }
+        for allowed in [32, 33, most, most + 1, most + APART_SLACK] {
+            assert!(is_apart_len(allowed), "{allowed}");
+        }
+        // The smallest and the largest are sizes a list really has: two empty files, and 999
+        // files of one byte before one that fills what is left of a transfer.
+        assert_eq!(apart_len(&[0, 0]), Ok(32));
+        let mut sizes = vec![1; 999];
+        sizes.push(MAX_PLAINTEXT_BYTES - 999);
+        assert_eq!(apart_len(&sizes), Ok(most + APART_SLACK));
+        // It is cut into parts by its stored size like any other, and has one part more than
+        // the largest single stream: still far fewer than storage takes.
+        let largest = most + APART_SLACK;
+        assert_eq!(most.div_ceil(part_size(most)), 6400);
+        assert_eq!(largest.div_ceil(part_size(largest)), 6401);
+        // A size that no single stream has can be the sum of two.
+        let odd = SEALED_CHUNK_SIZE as u64 + 16;
+        assert_eq!(plaintext_len(odd), Err(Error::InvalidLength));
+        assert_eq!(apart_len(&[CHUNK_SIZE as u64, 0]), Ok(odd));
+        assert!(is_apart_len(odd));
     }
 
     #[test]

@@ -40,6 +40,13 @@ pub fn derive(ikm: &[u8], label: &str, id: &TransferId) -> Zeroizing<[u8; KEY_LE
 /// account's password salt. Each label is only ever used with one kind of binding. `label` must
 /// not contain a NUL byte.
 pub fn derive_bound(ikm: &[u8], label: &str, binding: &[u8; 16]) -> Zeroizing<[u8; KEY_LEN]> {
+    derive_info(ikm, label, binding)
+}
+
+/// The derivation behind [`derive_bound`], for a binding of any length. Only a label whose
+/// binding always has the same length may use it: `info` has no length fields, so two
+/// bindings of different lengths under one label could otherwise run into each other.
+pub(crate) fn derive_info(ikm: &[u8], label: &str, binding: &[u8]) -> Zeroizing<[u8; KEY_LEN]> {
     debug_assert!(!label.as_bytes().contains(&0));
     let mut info = Vec::with_capacity(INFO_PREFIX.len() + label.len() + 1 + binding.len());
     info.extend_from_slice(INFO_PREFIX);

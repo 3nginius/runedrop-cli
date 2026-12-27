@@ -2,8 +2,8 @@
 //
 // Part 1 implements the protocol again from docs/PROTOCOL.md with Node's own HKDF, Argon2id and
 // X25519, and WebCrypto's AES-GCM, the API browsers use for bulk encryption. It has to reproduce
-// crates/core/tests/vectors/v1.json (transfers), v1-account.json (accounts) and v1-api-key.json
-// (API keys) byte for byte.
+// crates/core/tests/vectors/v1.json (transfers), v1-apart.json (transfers whose files are sealed
+// apart), v1-account.json (accounts) and v1-api-key.json (API keys) byte for byte.
 //
 // Part 2 loads the WebAssembly build of the Rust core and runs it against the same files, so the
 // code that ships to browsers is tested too.
@@ -126,6 +126,193 @@ for (const m of vectors.manifests) {
   const t = vectors.transfers[m.transfer];
   const sealed = await sealManifest(derived[m.transfer].meta, unhex(t.id), unhex(m.nonce), m.json);
   same(`WebCrypto / transfer ${m.transfer} / manifest`, hex(sealed), m.sealed);
+}
+
+// Files sealed apart (crates/core/tests/vectors/v1-apart.json): each file's key, where its sealed
+// stream lies in the object, the leaves and the list check, the version 2 manifest, and what a
+// reader refuses.
+
+const apart = JSON.parse(readFileSync(`${root}crates/core/tests/vectors/v1-apart.json`, 'utf8'));
+
+const SEALED_CHUNK = CHUNK + TAG;
+const LEAVES = 1024;
+const u32 = (n) => { const out = Buffer.alloc(4); out.writeUInt32BE(n); return out; };
+const u64 = (n) => { const out = Buffer.alloc(8); out.writeBigUInt64BE(BigInt(n)); return out; };
+const storedSize = (plain) => plain + TAG * Math.max(1, Math.ceil(plain / CHUNK));
+
+const fileKey = (contentKey, id, position) =>
+  new Uint8Array(hkdfSync('sha512', contentKey, new Uint8Array(0), concat(Buffer.from('runedrop/v1/file-content\0'), id, u32(position)), 32));
+const leafOf = (position, begins, stored, check) => sha256(Buffer.from('runedrop/v1/list-leaf\0'), u32(position), u64(begins), u64(stored), check);
+const listCheck = (leaves) => sha256(Buffer.from('runedrop/v1/list\0'), leaves);
+
+// Where each file's stream lies: one after another, each stored as a stream of its own.
+function placesOf(sizes) {
+  let begins = 0;
+  return sizes.map((size) => {
+    const place = { begins, stored: storedSize(size) };
+    begins += place.stored;
+    return place;
+  });
+}
+
+// All 1024 leaves, back to back. Past the last file: at the end of the object, no bytes.
+function leavesOf(contentKey, id, sizes) {
+  const places = placesOf(sizes);
+  const end = places.at(-1).begins + places.at(-1).stored;
+  const leaves = [];
+  for (let i = 0; i < LEAVES; i += 1) {
+    const place = places[i] ?? { begins: end, stored: 0 };
+    leaves.push(leafOf(i, place.begins, place.stored, keyCheck(fileKey(contentKey, id, i))));
+  }
+  return concat(...leaves);
+}
+
+const aesOpen = async (key, iv, data) =>
+  new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: new Uint8Array(0), tagLength: 128 }, key, data));
+
+// A reader enforces the shape as well as the tags: whole chunks before the last, and a last
+// chunk without plaintext only at position 0.
+async function openStream(key, sealed) {
+  const rest = sealed.length % SEALED_CHUNK;
+  const shaped = sealed.length < SEALED_CHUNK ? rest >= TAG : rest === 0 || rest > TAG;
+  if (!shaped) throw new Error('no sealed stream has this size');
+  const count = Math.ceil(sealed.length / SEALED_CHUNK);
+  const parts = [];
+  for (let i = 0; i < count; i += 1) {
+    parts.push(await aesOpen(key, chunkNonce(i, i === count - 1), sealed.subarray(i * SEALED_CHUNK, (i + 1) * SEALED_CHUNK)));
+  }
+  return concat(...parts);
+}
+
+// The object of a transfer sealed apart, read as its manifest's sizes say. Refuses a stored size
+// that is not the sum of the files' stored sizes before it decrypts anything.
+async function openApart(contentKey, id, sizes, sealed) {
+  const places = placesOf(sizes);
+  if (sealed.length !== places.at(-1).begins + places.at(-1).stored) throw new Error('not the sum of the stored sizes');
+  const files = [];
+  for (const [i, place] of places.entries()) {
+    const file = await openStream(await aesKey(fileKey(contentKey, id, i)), sealed.subarray(place.begins, place.begins + place.stored));
+    if (file.length !== sizes[i]) throw new Error('a file of another size');
+    files.push(file);
+  }
+  return files;
+}
+
+// What a manifest's version asks: 1 or 2, and of version 2 at least two files and no key, neither
+// beside the list nor on a file. Returns the version.
+function manifestVersion(json) {
+  const manifest = JSON.parse(json);
+  if (manifest.v !== 1 && manifest.v !== 2) throw new Error('unknown version');
+  if (manifest.v === 2 && (manifest.files.length < 2 || 'key' in manifest || manifest.files.some((file) => 'key' in file))) {
+    throw new Error('not a list of files sealed apart');
+  }
+  return manifest.v;
+}
+
+async function refuses(run) {
+  try {
+    await run();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+same('independent / sealed apart / protocol version', apart.protocol, 1);
+const apartObjects = [];
+for (const a of apart.transfers) {
+  const at = `independent / sealed apart, ${a.name} /`;
+  const d = derived[a.transfer];
+  const id = unhex(vectors.transfers[a.transfer].id);
+  same(`${at} id`, hex(id), a.id);
+  same(`${at} content key`, hex(d.content), a.content_key);
+  same(`${at} meta key`, hex(d.meta), a.meta_key);
+
+  const sizes = a.files.map((file) => file.size);
+  const places = placesOf(sizes);
+  const streams = [];
+  for (const [i, file] of a.files.entries()) {
+    const key = fileKey(d.content, id, i);
+    const check = keyCheck(key);
+    same(`${at} file ${i} position`, file.position, i);
+    same(`${at} file ${i} key`, hex(key), file.file_key);
+    same(`${at} file ${i} key check`, hex(check), file.key_check);
+    same(`${at} file ${i} begins`, places[i].begins, file.begins);
+    same(`${at} file ${i} stored size`, places[i].stored, file.stored);
+    same(`${at} file ${i} leaf`, hex(leafOf(i, places[i].begins, places[i].stored, check)), file.leaf);
+    const sealed = await sealStream(await aesKey(key), pattern(file.size));
+    same(`${at} file ${i} stream length`, sealed.length, file.stored);
+    same(`${at} file ${i} stream SHA-256`, hex(sha256(sealed)), file.sealed_sha256);
+    if (file.sealed !== null) same(`${at} file ${i} stream`, hex(sealed), file.sealed);
+    streams.push(sealed);
+  }
+  const object = concat(...streams);
+  apartObjects.push(object);
+  same(`${at} object length`, object.length, a.sealed_length);
+  same(`${at} object SHA-256`, hex(sha256(object)), a.sealed_sha256);
+  if (a.sealed !== null) same(`${at} object`, hex(object), a.sealed);
+  const opened = await openApart(d.content, id, sizes, object);
+  for (const [i, file] of opened.entries()) {
+    same(`${at} file ${i} opens`, hex(sha256(file)), hex(sha256(pattern(sizes[i]))));
+  }
+  // The content key seals nothing here: it does not open the first file's first chunk.
+  const first = object.subarray(0, Math.min(places[0].stored, SEALED_CHUNK));
+  same(`${at} the content key opens no file`, await refuses(async () => aesOpen(await aesKey(d.content), chunkNonce(0, places[0].stored <= SEALED_CHUNK), first)), true);
+
+  for (const s of a.spare) {
+    const key = fileKey(d.content, id, s.position);
+    same(`${at} spare ${s.position} key`, hex(key), s.file_key);
+    same(`${at} spare ${s.position} key check`, hex(keyCheck(key)), s.key_check);
+    same(`${at} spare ${s.position} begins at the end`, s.begins, object.length);
+    same(`${at} spare ${s.position} has no bytes`, s.stored, 0);
+    same(`${at} spare ${s.position} leaf`, hex(leafOf(s.position, object.length, 0, keyCheck(key))), s.leaf);
+  }
+  const leaves = leavesOf(d.content, id, sizes);
+  same(`${at} leaves, length`, leaves.length, LEAVES * 32);
+  same(`${at} leaves, SHA-256`, hex(sha256(leaves)), a.leaves_sha256);
+  same(`${at} list check`, hex(listCheck(leaves)), a.list_check);
+  for (const entry of [...a.files, ...a.spare]) {
+    same(`${at} leaf ${entry.position} in the list`, hex(leaves.subarray(entry.position * 32, entry.position * 32 + 32)), entry.leaf);
+  }
+
+  const m = a.manifest;
+  same(`${at} manifest`, hex(await sealManifest(d.meta, id, unhex(m.nonce), m.json)), m.sealed);
+  same(`${at} manifest version`, manifestVersion(m.json), 2);
+  const listed = JSON.parse(m.json).files;
+  same(`${at} manifest lists the files`, JSON.stringify(listed.map((file) => [file.name, file.size])), JSON.stringify(a.files.map((file) => [file.name, file.size])));
+  for (const [i, file] of listed.entries()) {
+    same(`${at} manifest, fingerprint of file ${i}`, file.sha256, b64url(sha256(pattern(sizes[i]))));
+  }
+}
+
+{
+  const r = apart.refused;
+  const a = apart.transfers[r.transfer];
+  const at = `independent / sealed apart, ${a.name} / refused:`;
+  const d = derived[a.transfer];
+  const id = unhex(a.id);
+  const sizes = a.files.map((file) => file.size);
+  for (const m of r.manifests) {
+    same(`${at} manifest, ${m.what}`, await refuses(() => manifestVersion(m.json)), true);
+  }
+  for (const o of r.objects) {
+    same(`${at} object, ${o.what}`, await refuses(() => openApart(d.content, id, sizes, unhex(o.sealed))), true);
+  }
+  for (const size of r.stored_sizes) {
+    same(`${at} stored size ${size}`, size === a.sealed_length, false);
+  }
+  // The same object opens once it is whole and in order, so it is the changes that are refused.
+  same(`${at} the object itself opens`, await refuses(() => openApart(d.content, id, sizes, unhex(a.sealed))), false);
+  // The same bytes read as one stream under the content key, as a version 1 manifest would say.
+  same(`${at} the object read as one stream`, await refuses(async () => openStream(await aesKey(d.content), unhex(a.sealed))), true);
+
+  const bounds = apart.stored_size;
+  const most = storedSize(100 * 2 ** 30) + TAG * 999;
+  const allowed = (size) => size >= 2 * TAG && size <= most;
+  same('independent / sealed apart / least stored size', bounds.least, 2 * TAG);
+  same('independent / sealed apart / most stored size', bounds.most, most);
+  same('independent / sealed apart / the bounds are allowed', allowed(bounds.least) && allowed(bounds.most), true);
+  same('independent / sealed apart / sizes outside the bounds', bounds.outside.some(allowed), false);
 }
 
 // Accounts (crates/core/tests/vectors/v1-account.json): keys derived from a password and from a
@@ -344,6 +531,63 @@ if (!process.argv.includes('--no-wasm')) {
       same(`${at} wrong password cannot open the manifest`, code(() => wrong.openManifest(unhex(m.sealed))), 'decrypt');
       same(`${at} empty password`, code(() => new wasm.TransferKeys(id, secret, '')), 'empty-password');
       wrong.free();
+    }
+    keys.free();
+  }
+
+  for (const [n, a] of apart.transfers.entries()) {
+    const at = `wasm / sealed apart, ${a.name} /`;
+    const t = vectors.transfers[a.transfer];
+    const id = unhex(a.id);
+    const keys = new wasm.TransferKeys(id, unhex(t.secret), t.password ?? undefined);
+    const contentKey = keys.contentKey;
+    same(`${at} content key`, hex(contentKey), a.content_key);
+    const sizes = a.files.map((file) => file.size);
+    for (const entry of [...a.files, ...a.spare]) {
+      const key = wasm.fileKey(contentKey, id, entry.position);
+      same(`${at} file key ${entry.position}`, hex(key), entry.file_key);
+      same(`${at} key check of file key ${entry.position}`, hex(wasm.keyCheck(key)), entry.key_check);
+    }
+    // A stream sealed by WebCrypto under a file key from Rust is the one the vectors hold.
+    const second = a.files[1];
+    const browserKey = await aesKey(wasm.fileKey(contentKey, id, second.position));
+    same(`${at} WebCrypto seals the empty file under its key from Rust`, hex(await sealStream(browserKey, pattern(second.size))), second.sealed);
+
+    const leaves = wasm.listLeaves(contentKey, id, Float64Array.from(sizes));
+    same(`${at} leaves, length`, leaves.length, LEAVES * 32);
+    same(`${at} leaves, SHA-256`, hex(sha256(leaves)), a.leaves_sha256);
+    same(`${at} leaves are those of the independent implementation`, hex(sha256(leaves)), hex(sha256(leavesOf(contentKey, id, sizes))));
+    same(`${at} list check`, hex(wasm.listCheck(leaves)), a.list_check);
+    const changed = Uint8Array.from(leaves);
+    changed[LEAVES * 32 - 1] ^= 1;
+    same(`${at} list check of a changed spare leaf`, hex(wasm.listCheck(changed)) === a.list_check, false);
+    same(`${at} leaves of another order`, hex(wasm.listCheck(wasm.listLeaves(contentKey, id, Float64Array.from(sizes).reverse()))) === a.list_check, false);
+
+    const m = a.manifest;
+    same(`${at} seal manifest`, hex(keys.sealManifest(m.json, unhex(m.nonce))), m.sealed);
+    same(`${at} open manifest`, keys.openManifest(unhex(m.sealed)), m.json);
+    same(`${at} the manifest says version 2`, JSON.parse(keys.openManifest(unhex(m.sealed))).v, 2);
+
+    if (n === apart.refused.transfer) {
+      for (const r of apart.refused.manifests) {
+        same(`${at} refused: manifest, ${r.what}`, code(() => keys.sealManifest(r.json, unhex(m.nonce))), 'invalid-manifest');
+      }
+      same(`${at} file key at a position no list has`, code(() => wasm.fileKey(contentKey, id, LEAVES)), 'invalid-length');
+      same(`${at} file key at a position below 0`, code(() => wasm.fileKey(contentKey, id, -1)), 'invalid-length');
+      same(`${at} file key at a position between two`, code(() => wasm.fileKey(contentKey, id, 0.5)), 'invalid-length');
+      same(`${at} file key from a key cut short`, code(() => wasm.fileKey(contentKey.subarray(1), id, 0)), 'invalid-length');
+      same(`${at} file key for an id cut short`, code(() => wasm.fileKey(contentKey, id.subarray(1), 0)), 'invalid-length');
+      same(`${at} leaves of one file`, code(() => wasm.listLeaves(contentKey, id, Float64Array.of(5))), 'invalid-length');
+      same(`${at} leaves of no file`, code(() => wasm.listLeaves(contentKey, id, new Float64Array(0))), 'invalid-length');
+      same(`${at} leaves of 1001 files`, code(() => wasm.listLeaves(contentKey, id, new Float64Array(1001))), 'invalid-length');
+      same(`${at} leaves of 1000 files`, wasm.listLeaves(contentKey, id, new Float64Array(1000)).length, LEAVES * 32);
+      same(`${at} leaves of more than a transfer holds`, code(() => wasm.listLeaves(contentKey, id, Float64Array.of(100 * 2 ** 30, 1))), 'too-large');
+      same(`${at} leaves of a size that is no whole number`, code(() => wasm.listLeaves(contentKey, id, Float64Array.of(5, 0.5))), 'invalid-length');
+      same(`${at} leaves of a size below 0`, code(() => wasm.listLeaves(contentKey, id, Float64Array.of(5, -1))), 'invalid-length');
+      same(`${at} leaves of a size that is no number`, code(() => wasm.listLeaves(contentKey, id, Float64Array.of(5, NaN))), 'invalid-length');
+      same(`${at} list check of a list cut short`, code(() => wasm.listCheck(leaves.subarray(1))), 'invalid-length');
+      same(`${at} list check of one leaf`, code(() => wasm.listCheck(leaves.subarray(0, 32))), 'invalid-length');
+      same(`${at} list check of a leaf too many`, code(() => wasm.listCheck(concat(leaves, new Uint8Array(32)))), 'invalid-length');
     }
     keys.free();
   }

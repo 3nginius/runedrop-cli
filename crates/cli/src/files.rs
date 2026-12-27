@@ -27,7 +27,7 @@ use crate::layout::Layout;
 use crate::names::{clean_type, fits_as_name, guess_type, numbered};
 use crate::net::Transport;
 use crate::random;
-use crate::receive::{self, Opened, Watch};
+use crate::receive::{self, Held, Opened, Watch};
 use crate::send::{self, Drawn, Progress, Sent, Source};
 
 /// The `expires` value a sent-link note gives a link that never expires: 2500-01-01 00:00 UTC
@@ -889,9 +889,12 @@ impl<'a, T: Transport> Drive<'a, T> {
             )));
         }
         let (opened, auth) = self.open_file(file).await?;
+        /// An address for the file's object. A file saved from a transfer of several may
+        /// still lie inside that transfer's object: then the pass for its stretches.
         #[derive(Deserialize)]
         struct UnlockReply {
-            url: String,
+            url: Option<String>,
+            stretches: Option<receive::Pass>,
         }
         // Counted against the plan's downloads, so never sent twice.
         let unlocked: UnlockReply = self
@@ -901,14 +904,16 @@ impl<'a, T: Transport> Drive<'a, T> {
                 &json!({ "id": file.id, "auth": auth }),
             )
             .await?;
-        receive::fetch_into(
-            self.api,
-            &opened,
-            vec![unlocked.url],
-            &[path.to_path_buf()],
-            watch,
-        )
-        .await
+        let held = match (unlocked.url, unlocked.stretches) {
+            (Some(url), _) => Held::Whole(url),
+            (None, Some(pass)) => Held::Within(pass),
+            (None, None) => {
+                return Err(Error::Damaged(
+                    "The server's answer does not fit this file.".to_owned(),
+                ));
+            }
+        };
+        receive::fetch_file(self.api, &opened, &auth, held, path, watch).await
     }
 
     /// Moves `target` into the folder `into` under `name`, which covers both renaming and
@@ -1403,21 +1408,7 @@ mod tests {
         let object = runedrop_core::stream::ChunkCipher::new(&key)
             .seal_all(content)
             .unwrap();
-        let id = AccountId::from_bytes([1; 16]);
-        let account = Account {
-            id,
-            vault_name: String::new(),
-            vault: Some(Vault::new(
-                &id,
-                &runedrop_core::account::VaultKey::from_bytes([2; 32]),
-            )),
-            inbox: [0; 32],
-            key_name: String::new(),
-            access: Vec::new(),
-            key_expires_at: None,
-            plan: String::new(),
-            requests_per_hour: 0,
-        };
+        let account = account();
         let mut saved = file(&own.id.to_string(), "report.txt", "", false);
         saved.sealed_size = object.len() as u64;
         saved.entry.as_mut().unwrap().key = own.key_text().as_str().to_owned();
@@ -1479,6 +1470,183 @@ mod tests {
         let refused = drive(&api).get(&saved, &path, false, &Nobody).await;
         assert!(matches!(refused, Err(Error::Damaged(_))));
         assert!(!path.exists());
+    }
+
+    /// A file the account saved from a transfer of several files, which still lies inside that
+    /// transfer's object: no address of the object is handed out, and the file is read by
+    /// stretches of its own bytes.
+    #[tokio::test]
+    async fn a_saved_file_that_lies_inside_a_transfers_object_is_read_by_stretches() {
+        use crate::receive::testing::{Fake, PASS, Section};
+        use runedrop_core::list::{file_key, seal_apart};
+        use runedrop_core::stream::{CHUNK_SIZE, sealed_len};
+        use sha2::{Digest, Sha256};
+        use std::sync::Mutex;
+
+        // The sender's transfer: three files sealed apart. The account saved the second.
+        let content: Vec<u8> = (0..9 * CHUNK_SIZE + 77)
+            .map(|at| (at % 251) as u8)
+            .collect();
+        let sender = Drawn::new(None).unwrap();
+        let files: [&[u8]; 3] = [&[1; 40], &content, &[2; 9]];
+        let object = seal_apart(sender.keys.content_key(), &sender.id, &files).unwrap();
+        let stored = sealed_len(content.len() as u64).unwrap();
+        let key = file_key(sender.keys.content_key(), &sender.id, 1);
+
+        let own = Drawn::new(None).unwrap();
+        let listed = |version: u8| {
+            let mut manifest = json!({
+                "v": version,
+                "files": [{
+                    "name": "kept.bin",
+                    "size": content.len(),
+                    "sha256": encoding::encode(&Sha256::digest(&content)),
+                }],
+            });
+            if version == 1 {
+                manifest["key"] = json!(encoding::encode(&key[..]));
+            } else {
+                // Sealed apart takes two files at least.
+                let again = manifest["files"][0].clone();
+                manifest["files"].as_array_mut().unwrap().push(again);
+                manifest["files"][1]["name"] = json!("other.bin");
+            }
+            let manifest = Manifest::from_json(&manifest.to_string()).unwrap();
+            encoding::encode(&own.keys.seal_manifest(&manifest, random()).unwrap())
+        };
+        let server = |manifest: String, unlock: Value| {
+            Arc::new(Fake {
+                open: json!({ "manifest": manifest, "sealed_size": stored }),
+                unlock,
+                objects: Mutex::new([("transfer".to_owned(), object.clone())].into()),
+                sections: Mutex::new(vec![Section {
+                    object: "transfer".to_owned(),
+                    begins: 56,
+                    stored,
+                }]),
+                expires_in: 600,
+                ..Fake::default()
+            })
+        };
+        let account = account();
+        let mut saved = file(&own.id.to_string(), "kept.bin", "", false);
+        saved.sealed_size = stored;
+        saved.entry.as_mut().unwrap().key = own.key_text().as_str().to_owned();
+        let path = std::env::temp_dir().join(format!(
+            "runedrop-within-{}.bin",
+            encoding::encode(&random::<6>())
+        ));
+
+        let within = json!({ "stretches": { "pass": PASS }, "expires_in": 3600 });
+        let held = server(listed(1), within.clone());
+        let api = Api::new(Arc::clone(&held), None);
+        empty(&api, &account)
+            .get(&saved, &path, false, &Nobody)
+            .await
+            .unwrap();
+        let read = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(read == content);
+
+        // Unlocked once, which is what counts a download. Then one request for the addresses
+        // of both stretches, which names the file and carries no position in a list.
+        let posts = held.posts.lock().unwrap().clone();
+        let paths: Vec<&str> = posts.iter().map(|(path, _)| &path[..]).collect();
+        assert_eq!(
+            paths,
+            [
+                "/api/v1/files/open",
+                "/api/v1/files/unlock",
+                "/api/v1/files/stretches"
+            ]
+        );
+        let full = CHUNK_SIZE as u64 + 16;
+        assert_eq!(
+            posts[2].1,
+            json!({
+                "id": saved.id,
+                "auth": posts[1].1["auth"],
+                "pass": PASS,
+                "stretches": [{ "from": 0, "to": 8 * full }, { "from": 8 * full, "to": stored }],
+            })
+        );
+        // Each is read from where the answer says it begins: 56 bytes into the object.
+        assert_eq!(
+            *held.gets.lock().unwrap(),
+            [
+                ("transfer".to_owned(), 56, 56 + 8 * full),
+                ("transfer".to_owned(), 56 + 8 * full, 56 + stored)
+            ]
+        );
+
+        // An address of the file's own object is used when the answer has one.
+        let both = json!({ "url": "https://storage.test/own", "stretches": { "pass": PASS } });
+        let held = server(listed(1), both);
+        let own_object = object[56..56 + stored as usize].to_vec();
+        held.objects
+            .lock()
+            .unwrap()
+            .insert("own".to_owned(), own_object);
+        let api = Api::new(Arc::clone(&held), None);
+        empty(&api, &account)
+            .get(&saved, &path, false, &Nobody)
+            .await
+            .unwrap();
+        assert!(std::fs::read(&path).unwrap() == content);
+        std::fs::remove_file(&path).unwrap();
+        assert!(held.asked("/stretches").is_empty());
+
+        // An answer with neither an address nor a pass fits no file.
+        let held = server(listed(1), json!({ "expires_in": 3600 }));
+        let api = Api::new(Arc::clone(&held), None);
+        let refused = empty(&api, &account)
+            .get(&saved, &path, false, &Nobody)
+            .await;
+        assert!(matches!(refused, Err(Error::Damaged(_))));
+        assert!(held.gets.lock().unwrap().is_empty());
+        assert!(!path.exists());
+
+        // Only a transfer lists files sealed apart, never a file here. It is refused before
+        // anything is counted.
+        let held = server(listed(2), within);
+        let api = Api::new(Arc::clone(&held), None);
+        let refused = empty(&api, &account)
+            .get(&saved, &path, false, &Nobody)
+            .await;
+        assert!(matches!(refused, Err(Error::Damaged(_))));
+        assert!(held.asked("/unlock").is_empty());
+        assert!(!path.exists());
+    }
+
+    /// A Drive with nothing in it.
+    fn empty<'a, T: Transport>(api: &'a Api<T>, account: &'a Account) -> Drive<'a, T> {
+        Drive {
+            api,
+            account,
+            files: Vec::new(),
+            folders: Vec::new(),
+            shares: Vec::new(),
+            trash_days: 30,
+            now: 0,
+        }
+    }
+
+    fn account() -> Account {
+        let id = AccountId::from_bytes([1; 16]);
+        Account {
+            id,
+            vault_name: String::new(),
+            vault: Some(Vault::new(
+                &id,
+                &runedrop_core::account::VaultKey::from_bytes([2; 32]),
+            )),
+            inbox: [0; 32],
+            key_name: String::new(),
+            access: Vec::new(),
+            key_expires_at: None,
+            plan: String::new(),
+            requests_per_hour: 0,
+        }
     }
 
     fn folder(id: &str, name: &str, parent: &str, trashed: bool) -> Folder {

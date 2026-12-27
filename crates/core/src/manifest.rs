@@ -12,7 +12,12 @@ use crate::link::TransferId;
 use crate::stream::MAX_PLAINTEXT_BYTES;
 use crate::{Error, encoding, sealed};
 
+/// Version of a manifest whose files form one content stream, or are each an object of their
+/// own: a transfer sealed as one stream, a share link, a file of My files.
 pub const MANIFEST_VERSION: u8 = 1;
+/// Version of the manifest of a transfer whose files are sealed apart: each a stream of its own
+/// under a key of its own, one after another in one object ([`crate::list`]).
+pub const MANIFEST_VERSION_APART: u8 = 2;
 pub const MAX_FILES: usize = 1000;
 /// Longest path, in UTF-8 bytes.
 pub const MAX_PATH_BYTES: usize = 1024;
@@ -28,10 +33,13 @@ pub const PADDING_BLOCK: usize = 256;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
+    /// [`MANIFEST_VERSION`] or [`MANIFEST_VERSION_APART`]. A reader goes by it alone to tell
+    /// how the files were sealed.
     pub v: u8,
     /// Files in stream order: the content stream is their bytes concatenated. In a share link
     /// to several files, each file is a separate object instead, in this order, encrypted under
-    /// its own [`FileEntry::key`].
+    /// its own [`FileEntry::key`]. In version 2 each file is a stream of its own in the one
+    /// object, in this order, under the file key of its position.
     pub files: Vec<FileEntry>,
     /// Content key of the shared file, base64url. Set only in the manifest of a share link to a
     /// single file. The reader decrypts the content with this key instead of the one it derived.
@@ -71,6 +79,33 @@ impl Manifest {
         }
     }
 
+    /// The manifest of a transfer whose files are sealed apart (version 2). It lists two
+    /// files at least and carries no key.
+    pub fn apart(files: Vec<FileEntry>) -> Self {
+        Self {
+            v: MANIFEST_VERSION_APART,
+            files,
+            key: None,
+        }
+    }
+
+    /// Whether the files are sealed apart: each a stream of its own under its own file key.
+    pub fn is_apart(&self) -> bool {
+        self.v == MANIFEST_VERSION_APART
+    }
+
+    /// Refuses any version but 1. For where a version 2 manifest must not stand: a share link
+    /// and a file of My files, which are never sealed apart. Only a transfer's own manifest
+    /// may have version 2.
+    pub fn require_v1(&self) -> Result<(), Error> {
+        if self.v != MANIFEST_VERSION {
+            return Err(Error::InvalidManifest(
+                "only the manifest of a transfer may have version 2",
+            ));
+        }
+        Ok(())
+    }
+
     /// Total plaintext size in bytes. Call [`Manifest::validate`] first, which rules out
     /// overflow.
     pub fn total_size(&self) -> u64 {
@@ -93,7 +128,7 @@ impl Manifest {
     /// (PROTOCOL.md).
     pub fn validate(&self) -> Result<(), Error> {
         let bad = Error::InvalidManifest;
-        if self.v != MANIFEST_VERSION {
+        if self.v != MANIFEST_VERSION && self.v != MANIFEST_VERSION_APART {
             return Err(bad("unknown manifest version"));
         }
         if self.files.is_empty() {
@@ -105,6 +140,16 @@ impl Manifest {
         // Either no file has its own key (one content stream) or every file does (one object
         // per file). The top-level key is only allowed in the first form.
         let keyed = self.files.iter().filter(|file| file.key.is_some()).count();
+        // Files sealed apart are two at least, and their keys come from the content key: a key
+        // in the manifest would say that the content was sealed in another way as well.
+        if self.is_apart() {
+            if self.files.len() < 2 {
+                return Err(bad("fewer than two files are sealed apart"));
+            }
+            if keyed != 0 || self.key.is_some() {
+                return Err(bad("files sealed apart carry no key"));
+            }
+        }
         if keyed != 0 && (keyed != self.files.len() || self.key.is_some()) {
             return Err(bad("some files carry a key of their own and some do not"));
         }
@@ -403,11 +448,97 @@ mod tests {
         let mut odd_type = file("a", 1);
         odd_type.media_type = "text/html\r\nX-Injected: 1".into();
         assert!(Manifest::new(vec![odd_type]).validate().is_err());
-        let mut future = Manifest::new(vec![file("a", 1)]);
-        future.v = 2;
-        assert!(future.validate().is_err());
+        // A version nobody knows, with one file and with several.
+        for v in [0, 3, 255] {
+            let mut unknown = Manifest::new(vec![file("a", 1), file("b", 1)]);
+            unknown.v = v;
+            assert_eq!(
+                unknown.validate(),
+                Err(Error::InvalidManifest("unknown manifest version"))
+            );
+            unknown.files.truncate(1);
+            assert!(unknown.validate().is_err());
+        }
         let many = (0..=MAX_FILES).map(|i| file(&format!("f{i}"), 1)).collect();
         assert!(Manifest::new(many).validate().is_err());
+    }
+
+    #[test]
+    fn version_2_lists_two_files_at_least_and_no_key_anywhere() {
+        let manifest = Manifest::apart(vec![file("a.txt", 5), file("b.txt", 0)]);
+        assert!(manifest.is_apart());
+        assert_eq!(manifest.validate(), Ok(()));
+        let json = manifest.to_json();
+        assert!(json.starts_with(r#"{"v":2,"files":[{"name":"a.txt","#));
+        assert!(!json.contains("key"));
+        let sealed = manifest.seal(&KEY, &id(), NONCE).unwrap();
+        let opened = Manifest::open(&KEY, &id(), &sealed).unwrap();
+        assert_eq!(opened, manifest);
+        assert!(opened.is_apart());
+        let most = (0..MAX_FILES).map(|i| file(&format!("f{i}"), 1)).collect();
+        assert_eq!(Manifest::apart(most).validate(), Ok(()));
+
+        // One file, or none: such a transfer is one stream, and says so with version 1.
+        let one = Manifest::apart(vec![file("a.txt", 5)]);
+        assert_eq!(
+            one.validate(),
+            Err(Error::InvalidManifest(
+                "fewer than two files are sealed apart"
+            ))
+        );
+        assert!(one.seal(&KEY, &id(), NONCE).is_err());
+        assert!(Manifest::from_json(&one.to_json()).is_err());
+        assert!(Manifest::apart(vec![]).validate().is_err());
+
+        // A key beside the list, on one file, or on every file.
+        let no_key = Err(Error::InvalidManifest("files sealed apart carry no key"));
+        let key = || Some(crate::encoding::encode(&[7; 32]));
+        let mut beside = manifest.clone();
+        beside.key = key();
+        assert_eq!(beside.validate(), no_key);
+        let mut on_one = manifest.clone();
+        on_one.files[1].key = key();
+        assert_eq!(on_one.validate(), no_key);
+        let mut on_all = manifest.clone();
+        on_all.files.iter_mut().for_each(|file| file.key = key());
+        assert_eq!(on_all.validate(), no_key);
+        assert!(on_all.seal(&KEY, &id(), NONCE).is_err());
+        // The same lists are what a share link carries under version 1.
+        on_all.v = MANIFEST_VERSION;
+        assert_eq!(on_all.validate(), Ok(()));
+
+        // Everything else is checked as in version 1.
+        assert!(
+            Manifest::apart(vec![file("a", 1), file("A", 2)])
+                .validate()
+                .is_err()
+        );
+        assert!(
+            Manifest::apart(vec![file("a", 1), file("../b", 2)])
+                .validate()
+                .is_err()
+        );
+        assert_eq!(
+            Manifest::apart(vec![file("a", MAX_PLAINTEXT_BYTES), file("b", 1)]).validate(),
+            Err(Error::TooLarge)
+        );
+        let many = (0..=MAX_FILES).map(|i| file(&format!("f{i}"), 1)).collect();
+        assert!(Manifest::apart(many).validate().is_err());
+    }
+
+    #[test]
+    fn a_caller_can_insist_on_version_1() {
+        let apart = Manifest::apart(vec![file("a.txt", 5), file("b.txt", 0)]);
+        assert_eq!(apart.validate(), Ok(()));
+        assert!(matches!(apart.require_v1(), Err(Error::InvalidManifest(_))));
+        let mut one_stream = apart.clone();
+        one_stream.v = MANIFEST_VERSION;
+        assert!(!one_stream.is_apart());
+        assert_eq!(one_stream.require_v1(), Ok(()));
+        assert_eq!(Manifest::new(vec![file("a.txt", 5)]).require_v1(), Ok(()));
+        // The version is inside what is sealed: changing it means sealing anew, with the key.
+        let sealed = apart.seal(&KEY, &id(), NONCE).unwrap();
+        assert!(Manifest::open(&KEY, &id(), &sealed).unwrap().is_apart());
     }
 
     #[test]
@@ -426,5 +557,19 @@ mod tests {
         let with_extra = json.replace(r#""v":1,"#, r#""v":1,"note":"hi","#);
         assert!(Manifest::from_json(&with_extra).is_ok());
         assert!(Manifest::from_json("{").is_err());
+        // A manifest says its version: none, or one that is not a small number, is refused.
+        for v in [
+            "",
+            r#""v":"2","#,
+            r#""v":2.0,"#,
+            r#""v":-1,"#,
+            r#""v":256,"#,
+            r#""v":null,"#,
+            r#""v":1,"v":2,"#,
+            r#""v":2,"v":1,"#,
+        ] {
+            let odd = json.replace(r#""v":1,"#, v);
+            assert!(Manifest::from_json(&odd).is_err(), "{v}");
+        }
     }
 }

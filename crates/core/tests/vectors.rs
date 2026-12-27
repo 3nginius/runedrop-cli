@@ -1,7 +1,8 @@
 //! Known-answer tests for protocol v1.
 //!
 //! The files in `tests/vectors/` pin every value the protocol produces for fixed inputs:
-//! `v1.json` for transfers, `v1-account.json` for accounts and `v1-api-key.json` for API keys.
+//! `v1.json` for transfers, `v1-apart.json` for transfers whose files are sealed apart,
+//! `v1-account.json` for accounts and `v1-api-key.json` for API keys.
 //! These tests recompute the values and compare. The protocol spec (PROTOCOL.md) describes the
 //! files under "Test vectors", in enough detail to reproduce them with an independent
 //! implementation.
@@ -18,7 +19,7 @@ use runedrop_core::link::{LinkSecret, TransferId};
 use runedrop_core::manifest::{FileEntry, Manifest};
 use runedrop_core::stream::{self, ChunkCipher};
 use runedrop_core::transfer::{self, TransferKeys};
-use runedrop_core::{PROTOCOL_VERSION, encoding, kdf};
+use runedrop_core::{PROTOCOL_VERSION, encoding, kdf, list};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -73,6 +74,16 @@ fn keys(case: &Case, id: &TransferId, secret: &LinkSecret) -> TransferKeys {
     TransferKeys::derive(id, secret, case.password.map(|(_, nfkc)| nfkc.as_bytes())).unwrap()
 }
 
+/// The id and the secret of case `n`. Case 0 keeps its all-zero inputs; the others get
+/// distinct non-trivial ones.
+fn inputs(n: usize) -> ([u8; 16], [u8; 32]) {
+    if n == 0 {
+        (CASES[0].id, CASES[0].secret)
+    } else {
+        (sequence(n as u8 * 16), sequence(n as u8 * 64 + 1))
+    }
+}
+
 fn compute() -> Value {
     let mut transfers = Vec::new();
     let mut chunks = Vec::new();
@@ -80,17 +91,7 @@ fn compute() -> Value {
     let mut manifests = Vec::new();
 
     for (n, case) in CASES.iter().enumerate() {
-        // Case 0 keeps its all-zero inputs; the others get distinct non-trivial ones.
-        let id_bytes: [u8; 16] = if n == 0 {
-            case.id
-        } else {
-            sequence(n as u8 * 16)
-        };
-        let secret_bytes: [u8; 32] = if n == 0 {
-            case.secret
-        } else {
-            sequence(n as u8 * 64 + 1)
-        };
+        let (id_bytes, secret_bytes) = inputs(n);
         let id = TransferId::from_bytes(id_bytes);
         let secret = LinkSecret::from_bytes(secret_bytes);
         let k = keys(case, &id, &secret);
@@ -212,6 +213,288 @@ fn protocol_v1_known_answers() {
         "v1.json",
         &compute(),
         "Links made before this change would no longer open.",
+    );
+}
+
+/// A transfer of `v1.json`, by number, with these files sealed apart: names and sizes.
+struct ApartCase {
+    name: &'static str,
+    transfer: usize,
+    files: &'static [(&'static str, usize)],
+}
+
+/// The first is small enough to be given whole. The second has an empty file, one longer than
+/// a chunk and one of exactly a chunk, and is given by its hashes.
+const APART_CASES: &[ApartCase] = &[
+    ApartCase {
+        name: "three small files, one of them empty",
+        transfer: 1,
+        files: &[("a.txt", 5), ("empty", 0), ("z.txt", 33)],
+    },
+    ApartCase {
+        name: "an empty file, one longer than a chunk and one of exactly a chunk",
+        transfer: 0,
+        files: &[
+            ("a.txt", 5),
+            ("empty", 0),
+            ("films/long.bin", stream::CHUNK_SIZE + 123),
+            ("films/one chunk.bin", stream::CHUNK_SIZE),
+            ("z.txt", 33),
+        ],
+    },
+];
+
+/// Known answers for a transfer whose files are sealed apart: each file's key, where its
+/// stream lies and what it is sealed as, the leaves and the list check, the version 2
+/// manifest, and what a reader must refuse.
+fn compute_apart() -> Value {
+    let mut transfers = Vec::new();
+    let mut refused = Value::Null;
+    for (n, apart) in APART_CASES.iter().enumerate() {
+        let (name, case, listed) = (apart.name, apart.transfer, apart.files);
+        let (id_bytes, secret_bytes) = inputs(case);
+        let id = TransferId::from_bytes(id_bytes);
+        let secret = LinkSecret::from_bytes(secret_bytes);
+        let k = keys(&CASES[case], &id, &secret);
+        let content_key = k.content_key();
+
+        let plain: Vec<Vec<u8>> = listed.iter().map(|(_, len)| pattern(*len)).collect();
+        let parts: Vec<&[u8]> = plain.iter().map(Vec::as_slice).collect();
+        let sizes: Vec<u64> = listed.iter().map(|(_, len)| *len as u64).collect();
+        let places = stream::places(&sizes).unwrap();
+        let object = list::seal_apart(content_key, &id, &parts).unwrap();
+        assert_eq!(object.len() as u64, stream::apart_len(&sizes).unwrap());
+        assert!(stream::is_apart_len(object.len() as u64));
+        assert_eq!(
+            list::open_apart(content_key, &id, &sizes, &object).unwrap(),
+            plain
+        );
+
+        let leaves = list::leaves(content_key, &id, &sizes).unwrap();
+        let files: Vec<Value> = places
+            .iter()
+            .enumerate()
+            .map(|(i, place)| {
+                let key = list::file_key(content_key, &id, i as u32);
+                let check = transfer::key_check(&key);
+                let sealed = &object[place.begins as usize..][..place.stored as usize];
+                // The stream is what the file would be stored as in an object of its own.
+                assert_eq!(sealed, ChunkCipher::new(&key).seal_all(&plain[i]).unwrap());
+                let leaf = list::leaf(i as u32, place.begins, place.stored, &check);
+                assert_eq!(leaf, leaves[i]);
+                json!({
+                    "position": i, "name": listed[i].0, "size": sizes[i],
+                    "file_key": hex(&*key),
+                    "key_check": hex(&check),
+                    "begins": place.begins, "stored": place.stored,
+                    "leaf": hex(&leaf),
+                    "sealed_sha256": hex(&Sha256::digest(sealed)),
+                    "sealed": (sealed.len() <= 64).then(|| hex(sealed)),
+                })
+            })
+            .collect();
+        // Leaves where the list has no file: the first of them, the last position a manifest
+        // can have, the first it cannot, and the last leaf.
+        let spare: Vec<Value> = [listed.len() as u32, 999, 1000, 1023]
+            .iter()
+            .map(|&i| {
+                let key = list::file_key(content_key, &id, i);
+                let check = transfer::key_check(&key);
+                let leaf = list::leaf(i, object.len() as u64, 0, &check);
+                assert_eq!(leaf, leaves[i as usize]);
+                json!({
+                    "position": i,
+                    "file_key": hex(&*key),
+                    "key_check": hex(&check),
+                    "begins": object.len(), "stored": 0,
+                    "leaf": hex(&leaf),
+                })
+            })
+            .collect();
+        let flat = leaves.concat();
+
+        let manifest = Manifest::apart(
+            listed
+                .iter()
+                .zip(&plain)
+                .map(|((name, len), bytes)| FileEntry {
+                    name: (*name).into(),
+                    size: *len as u64,
+                    media_type: String::new(),
+                    sha256: encoding::encode(&Sha256::digest(bytes)),
+                    modified: None,
+                    key: None,
+                })
+                .collect(),
+        );
+        let nonce: [u8; 12] = sequence(0xB0 + n as u8);
+        let sealed_manifest = k.seal_manifest(&manifest, nonce).unwrap();
+        let opened = k.open_manifest(&sealed_manifest).unwrap();
+        assert_eq!(opened, manifest);
+        assert!(opened.is_apart() && opened.require_v1().is_err());
+
+        transfers.push(json!({
+            "name": name,
+            "transfer": case,
+            "id": hex(&id_bytes),
+            "content_key": hex(content_key),
+            "meta_key": hex(k.meta_key()),
+            "files": files,
+            "sealed_length": object.len(),
+            "sealed_sha256": hex(&Sha256::digest(&object)),
+            "sealed": (object.len() <= 256).then(|| hex(&object)),
+            "spare": spare,
+            "leaves_sha256": hex(&Sha256::digest(&flat)),
+            "list_check": hex(&list::list_check(&flat).unwrap()),
+            "manifest": { "nonce": hex(&nonce), "json": manifest.to_json(), "sealed": hex(&sealed_manifest) },
+        }));
+
+        if n > 0 {
+            continue;
+        }
+        // What a reader of the first transfer must refuse.
+        let json = manifest.to_json();
+        let first_file = json[..json.find("},{").unwrap() + 1].to_owned() + "]}";
+        let key = encoding::encode(&[7; 32]);
+        let manifests = [
+            (
+                "a version nobody knows",
+                json.replace(r#""v":2"#, r#""v":3"#),
+            ),
+            ("version 0", json.replace(r#""v":2"#, r#""v":0"#)),
+            ("no version", json.replace(r#""v":2,"#, "")),
+            ("version 2 with one file", first_file),
+            (
+                "version 2 with a key beside the list",
+                format!(r#"{},"key":"{key}"}}"#, &json[..json.len() - 1]),
+            ),
+            (
+                "version 2 with a key on one file",
+                json.replacen(
+                    r#""name":"a.txt""#,
+                    &format!(r#""name":"a.txt","key":"{key}""#),
+                    1,
+                ),
+            ),
+            (
+                "version 2 with a key on every file",
+                json.replace(r#"{"name""#, &format!(r#"{{"key":"{key}","name""#)),
+            ),
+        ];
+        for (what, json) in &manifests {
+            assert!(Manifest::from_json(json).is_err(), "{what} was accepted");
+        }
+        // It is version 2 that refuses a key: beside the list or on every file, the same
+        // lists are what a share link carries under version 1.
+        for ((what, json), allowed) in manifests[4..].iter().zip([true, false, true]) {
+            let as_share = json.replace(r#""v":2"#, r#""v":1"#);
+            assert_eq!(Manifest::from_json(&as_share).is_ok(), allowed, "{what}");
+        }
+
+        let other = TransferId::from_bytes(sequence(0x55));
+        let (first, second) = (places[0], places[1]);
+        let after = (second.begins + second.stored) as usize;
+        let content = ChunkCipher::new(content_key);
+        let under = |position: u32, bytes: &[u8]| {
+            ChunkCipher::new(&list::file_key(content_key, &id, position))
+                .seal_all(bytes)
+                .unwrap()
+        };
+        let mut last_byte = object.clone();
+        *last_byte.last_mut().unwrap() ^= 1;
+        let objects = [
+            ("cut short by one byte", object[..object.len() - 1].to_vec()),
+            (
+                "without the last file's stream",
+                object[..places[2].begins as usize].to_vec(),
+            ),
+            (
+                "with 16 zero bytes after the end",
+                [&object[..], &[0; 16]].concat(),
+            ),
+            (
+                "the first two files' streams in each other's place",
+                [
+                    &object[second.begins as usize..after],
+                    &object[..first.stored as usize],
+                    &object[after..],
+                ]
+                .concat(),
+            ),
+            (
+                "the same files sealed as one stream under the content key",
+                content.seal_all(&plain.concat()).unwrap(),
+            ),
+            (
+                "every file sealed under the content key in place of its own",
+                plain
+                    .iter()
+                    .flat_map(|file| content.seal_all(file).unwrap())
+                    .collect(),
+            ),
+            (
+                "the first and the last file sealed under each other's key",
+                [
+                    under(2, &plain[0]),
+                    under(1, &plain[1]),
+                    under(0, &plain[2]),
+                ]
+                .concat(),
+            ),
+            (
+                "sealed under the file keys of another transfer's id",
+                list::seal_apart(content_key, &other, &parts).unwrap(),
+            ),
+            ("the last byte changed", last_byte),
+        ];
+        for (what, bytes) in &objects {
+            assert!(
+                list::open_apart(content_key, &id, &sizes, bytes).is_err(),
+                "{what} was opened"
+            );
+        }
+        // Stored sizes this list does not have: one stream's, and those next to its own.
+        let whole = object.len() as u64;
+        let total: u64 = sizes.iter().sum();
+        let lengths = [
+            stream::sealed_len(total).unwrap(),
+            whole - 16,
+            whole - 1,
+            whole + 1,
+            whole + 16,
+        ];
+        for length in lengths {
+            assert_ne!(stream::apart_len(&sizes), Ok(length));
+        }
+        refused = json!({
+            "transfer": n,
+            "manifests": manifests.iter().map(|(what, json)| json!({ "what": what, "json": json })).collect::<Vec<_>>(),
+            "objects": objects.iter().map(|(what, bytes)| json!({ "what": what, "sealed": hex(bytes) })).collect::<Vec<_>>(),
+            "stored_sizes": lengths,
+        });
+    }
+
+    // What the server asks of the stored size of any transfer sealed apart.
+    let most = stream::sealed_len(stream::MAX_PLAINTEXT_BYTES).unwrap() + stream::APART_SLACK;
+    let outside = [0, 16, 31, most + 1];
+    assert!(stream::is_apart_len(32) && stream::is_apart_len(most));
+    assert!(outside.iter().all(|size| !stream::is_apart_len(*size)));
+
+    json!({
+        "protocol": PROTOCOL_VERSION,
+        "note": "Known answers for RuneDrop protocol v1, files sealed apart: for transfers of v1.json, each file's key and its key check, where its sealed stream begins in the object and its stored size, its leaf, leaves where the list has no file, the SHA-256 of all 1024 leaves back to back, the list check, and the version 2 manifest. Then what must be refused of the first transfer: manifests, objects and stored sizes; and the bounds of the stored size of any such transfer. Byte i of every file is i mod 251. Hex unless stated.",
+        "transfers": transfers,
+        "refused": refused,
+        "stored_size": { "least": 32, "most": most, "outside": outside },
+    })
+}
+
+#[test]
+fn protocol_v1_apart_known_answers() {
+    pinned(
+        "v1-apart.json",
+        &compute_apart(),
+        "Links to files sealed apart would no longer open, and nobody could save from them.",
     );
 }
 

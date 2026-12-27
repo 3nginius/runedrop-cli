@@ -130,6 +130,12 @@ pub fn explain(code: &str) -> String {
             "The account has as many of those as it may have."
         }
         "no-kept-storage" => "Kept files cannot be stored on this server right now.",
+        "newer-reader-needed" => {
+            "These files are stored in a way this version of runedrop cannot read. Nothing was downloaded or counted. Get the newest version at runedrop.app/command-line and try again."
+        }
+        "pass-ended" => {
+            "The time for this download ran out before it was done. Run the command again: that counts as a new download."
+        }
         "internal" => "Something went wrong on the server.",
         _ => return format!("The server refused this ({code})."),
     };
@@ -361,6 +367,22 @@ mod tests {
             request_id: None,
         };
         assert_eq!(refusal(&reply).code(), Some("http-502"));
+    }
+
+    /// A server that needs a newer reader says so with a code. What the user reads is what to
+    /// do about it.
+    #[test]
+    fn a_reader_that_is_too_old_is_told_so_in_plain_words() {
+        let reply = Reply {
+            status: 409,
+            body: Bytes::from_static(br#"{"error":"newer-reader-needed"}"#),
+            request_id: None,
+        };
+        let error = refusal(&reply);
+        assert_eq!(error.code(), Some("newer-reader-needed"));
+        let said = error.to_string();
+        assert!(said.contains("newest version"), "{said}");
+        assert!(!said.contains("newer-reader-needed"), "{said}");
     }
 
     /// Answers `post` from a script, in order, and counts the requests.

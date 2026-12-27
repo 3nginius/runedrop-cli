@@ -1,0 +1,296 @@
+{
+  "note": "Known answers for RuneDrop protocol v1, files sealed apart: for transfers of v1.json, each file's key and its key check, where its sealed stream begins in the object and its stored size, its leaf, leaves where the list has no file, the SHA-256 of all 1024 leaves back to back, the list check, and the version 2 manifest. Then what must be refused of the first transfer: manifests, objects and stored sizes; and the bounds of the stored size of any such transfer. Byte i of every file is i mod 251. Hex unless stated.",
+  "protocol": 1,
+  "refused": {
+    "manifests": [
+      {
+        "json": "{\"v\":3,\"files\":[{\"name\":\"a.txt\",\"size\":5,\"sha256\":\"CLteXW6qwQSe3giT0w7QIrGk2bW0jbQUhx9Rycs1KD0\"},{\"name\":\"empty\",\"size\":0,\"sha256\":\"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\"},{\"name\":\"z.txt\",\"size\":33,\"sha256\":\"XY_P76mu63EfuO0eS31cipuvpG6OduaKoYrc5aEN9qs\"}]}",
+        "what": "a version nobody knows"
+      },
+      {
+        "json": "{\"v\":0,\"files\":[{\"name\":\"a.txt\",\"size\":5,\"sha256\":\"CLteXW6qwQSe3giT0w7QIrGk2bW0jbQUhx9Rycs1KD0\"},{\"name\":\"empty\",\"size\":0,\"sha256\":\"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\"},{\"name\":\"z.txt\",\"size\":33,\"sha256\":\"XY_P76mu63EfuO0eS31cipuvpG6OduaKoYrc5aEN9qs\"}]}",
+        "what": "version 0"
+      },
+      {
+        "json": "{\"files\":[{\"name\":\"a.txt\",\"size\":5,\"sha256\":\"CLteXW6qwQSe3giT0w7QIrGk2bW0jbQUhx9Rycs1KD0\"},{\"name\":\"empty\",\"size\":0,\"sha256\":\"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\"},{\"name\":\"z.txt\",\"size\":33,\"sha256\":\"XY_P76mu63EfuO0eS31cipuvpG6OduaKoYrc5aEN9qs\"}]}",
+        "what": "no version"
+      },
+      {
+        "json": "{\"v\":2,\"files\":[{\"name\":\"a.txt\",\"size\":5,\"sha256\":\"CLteXW6qwQSe3giT0w7QIrGk2bW0jbQUhx9Rycs1KD0\"}]}",
+        "what": "version 2 with one file"
+      },
+      {
+        "json": "{\"v\":2,\"files\":[{\"name\":\"a.txt\",\"size\":5,\"sha256\":\"CLteXW6qwQSe3giT0w7QIrGk2bW0jbQUhx9Rycs1KD0\"},{\"name\":\"empty\",\"size\":0,\"sha256\":\"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\"},{\"name\":\"z.txt\",\"size\":33,\"sha256\":\"XY_P76mu63EfuO0eS31cipuvpG6OduaKoYrc5aEN9qs\"}],\"key\":\"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc\"}",
+        "what": "version 2 with a key beside the list"
+      },
+      {
+        "json": "{\"v\":2,\"files\":[{\"name\":\"a.txt\",\"key\":\"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc\",\"size\":5,\"sha256\":\"CLteXW6qwQSe3giT0w7QIrGk2bW0jbQUhx9Rycs1KD0\"},{\"name\":\"empty\",\"size\":0,\"sha256\":\"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\"},{\"name\":\"z.txt\",\"size\":33,\"sha256\":\"XY_P76mu63EfuO0eS31cipuvpG6OduaKoYrc5aEN9qs\"}]}",
+        "what": "version 2 with a key on one file"
+      },
+      {
+        "json": "{\"v\":2,\"files\":[{\"key\":\"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc\",\"name\":\"a.txt\",\"size\":5,\"sha256\":\"CLteXW6qwQSe3giT0w7QIrGk2bW0jbQUhx9Rycs1KD0\"},{\"key\":\"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc\",\"name\":\"empty\",\"size\":0,\"sha256\":\"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\"},{\"key\":\"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc\",\"name\":\"z.txt\",\"size\":33,\"sha256\":\"XY_P76mu63EfuO0eS31cipuvpG6OduaKoYrc5aEN9qs\"}]}",
+        "what": "version 2 with a key on every file"
+      }
+    ],
+    "objects": [
+      {
+        "sealed": "7e3836e3204e86fcbc73e49503e4adca80e668765d4ed4ba042ab2aaab343fe02991158478d1199b3e976d2d2cd91c80d3afe505f7e01ad92418637d6917e09e88eec34bc9eea07d34b6f113ea5f0f173e85948ff4",
+        "what": "cut short by one byte"
+      },
+      {
+        "sealed": "7e3836e3204e86fcbc73e49503e4adca80e668765d4ed4ba042ab2aaab343fe02991158478",
+        "what": "without the last file's stream"
+      },
+      {
+        "sealed": "7e3836e3204e86fcbc73e49503e4adca80e668765d4ed4ba042ab2aaab343fe02991158478d1199b3e976d2d2cd91c80d3afe505f7e01ad92418637d6917e09e88eec34bc9eea07d34b6f113ea5f0f173e85948ff4f200000000000000000000000000000000",
+        "what": "with 16 zero bytes after the end"
+      },
+      {
+        "sealed": "4ed4ba042ab2aaab343fe029911584787e3836e3204e86fcbc73e49503e4adca80e668765dd1199b3e976d2d2cd91c80d3afe505f7e01ad92418637d6917e09e88eec34bc9eea07d34b6f113ea5f0f173e85948ff4f2",
+        "what": "the first two files' streams in each other's place"
+      },
+      {
+        "sealed": "3b922f3d078ffd1c37d82b33f1cd5a9c2a489970ac9983adee0434c65427d666237640be4517eb2a5180439390d0c06f6e676e79516c",
+        "what": "the same files sealed as one stream under the content key"
+      },
+      {
+        "sealed": "3b922f3d07cc6f41d46680dcd41ec100576450a2dd2715fe9bd44d1aa04d6fa671d057a2783b922f3d078afa193cd5243efac85d993155866db79c84a8e5093bcb5f22d1631875216a47d133ba0a988e2a19eacb90fa",
+        "what": "every file sealed under the content key in place of its own"
+      },
+      {
+        "sealed": "d1199b3e97db6a3fab489e16b9d8c31a004d1956234ed4ba042ab2aaab343fe029911584787e3836e32036c54c1254fdda58e003834be364e5ab1708f2ae3423cc632bd0e3174b5d37cb2d5f95e030f2362418d12ece",
+        "what": "the first and the last file sealed under each other's key"
+      },
+      {
+        "sealed": "32d232452c3f20d2d81baeb8745368e0a1f5932e6eed8a125e56566cc2ff24de114d4ff68f81523db2387d3e384a032a155b686f81b6bf25aa15c0e7a361bea69bd900f7ac776ad9b49b2c5e3a00ab68259b36cb3ec4",
+        "what": "sealed under the file keys of another transfer's id"
+      },
+      {
+        "sealed": "7e3836e3204e86fcbc73e49503e4adca80e668765d4ed4ba042ab2aaab343fe02991158478d1199b3e976d2d2cd91c80d3afe505f7e01ad92418637d6917e09e88eec34bc9eea07d34b6f113ea5f0f173e85948ff4f3",
+        "what": "the last byte changed"
+      }
+    ],
+    "stored_sizes": [
+      54,
+      70,
+      85,
+      87,
+      102
+    ],
+    "transfer": 0
+  },
+  "stored_size": {
+    "least": 32,
+    "most": 107375836784,
+    "outside": [
+      0,
+      16,
+      31,
+      107375836785
+    ]
+  },
+  "transfers": [
+    {
+      "content_key": "c771938a7e9047e8983ecbbe3b304454fa8b9244836133e6db01c05ba6db1196",
+      "files": [
+        {
+          "begins": 0,
+          "file_key": "710622653b7d6a01cc6d0c4b52f8203d0ac0c59cb667191f654e7fe54a0ba4aa",
+          "key_check": "545597e060c05cbf281f1f06aa2e39e4ea22499494f843de6fa3390c3f0bdd74",
+          "leaf": "33c68f057952d9c04576ebf9e4c920783f7ea502367070c858516f8ef0cd1b09",
+          "name": "a.txt",
+          "position": 0,
+          "sealed": "7e3836e3204e86fcbc73e49503e4adca80e668765d",
+          "sealed_sha256": "d0bdf08de3b2999d757497b740a49947b931c1ea99c25e3da3f3c9ca77eaff77",
+          "size": 5,
+          "stored": 21
+        },
+        {
+          "begins": 21,
+          "file_key": "0bf36d12133597c44a99b2bbc66b7c1c1c644a7a11403c62f03482f92681ceab",
+          "key_check": "b2d4f3f3803375d3bcb40b4a761dedb62f4efa007f5aafe36d83c8d10120cc4d",
+          "leaf": "fddb76877ecd8eaf5e9e0100ff083f448f4ff8ecebf40bc8789a2862bf2232ff",
+          "name": "empty",
+          "position": 1,
+          "sealed": "4ed4ba042ab2aaab343fe02991158478",
+          "sealed_sha256": "e1ba3697a3f433525c2f2b41dbf50e6fc45742ddabc3631f76ed25d0ccd76e92",
+          "size": 0,
+          "stored": 16
+        },
+        {
+          "begins": 37,
+          "file_key": "d1e56f3e533c1d903f6b0294170c1ccddbb6c99058d6b53d4962ea2ded647880",
+          "key_check": "e9ac63d93e95713162e63b88624431be42efd697b2374ad3bbedc6cb423b285b",
+          "leaf": "e53732effc77d329cadc557f40c258258157724c86108f48743681dce2f9a79c",
+          "name": "z.txt",
+          "position": 2,
+          "sealed": "d1199b3e976d2d2cd91c80d3afe505f7e01ad92418637d6917e09e88eec34bc9eea07d34b6f113ea5f0f173e85948ff4f2",
+          "sealed_sha256": "dcd5db59b4843a431fe2fe5747e3af88bc1851a9513c575bfe52219459d21a2f",
+          "size": 33,
+          "stored": 49
+        }
+      ],
+      "id": "101112131415161718191a1b1c1d1e1f",
+      "leaves_sha256": "68445e6c3e8cff7571e76343dd7cf6c6f257920dfbfe3dc0d50c2dad84ad7aa0",
+      "list_check": "8d5a57b7cdcdd4a2f5627e8dbded0b22247744b74e5a77f4e8d5ea1f0c3e1198",
+      "manifest": {
+        "json": "{\"v\":2,\"files\":[{\"name\":\"a.txt\",\"size\":5,\"sha256\":\"CLteXW6qwQSe3giT0w7QIrGk2bW0jbQUhx9Rycs1KD0\"},{\"name\":\"empty\",\"size\":0,\"sha256\":\"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\"},{\"name\":\"z.txt\",\"size\":33,\"sha256\":\"XY_P76mu63EfuO0eS31cipuvpG6OduaKoYrc5aEN9qs\"}]}",
+        "nonce": "b0b1b2b3b4b5b6b7b8b9babb",
+        "sealed": "b0b1b2b3b4b5b6b7b8b9babb5f265d8d62fe0196c8a089e99e2857d9c94993b6d1fa7fe826df2357f1e103089059a79eac4db2af2c025f0f15f56616c2e8913d9c63267ac636a59a928512420efeb194a5e11d4a549046dc2b8dc53d825b32e427c9cfb2344d743dfc0d11baaaf89c06bd2f329f71d35170d2952551589f5c868e7c496751ffe233590e48313060bc44a3d1daf7ee742193034dcb0db8cbbf55a4aea54459c929b72a8ad17517ec4ce6953b7e7d18072ab6506fe2410035a89af0756e312da8d1fb9edbc8ca8e75b737f1dd2d85df2cfbad726b966e94886f78faca21f71f7044f111a48abc7bef29300b8d18b3ac84438f6b5b29970d057e8ef173ca5fdb58fd9709ae0932d8f10adcec0b2db58a07f031020ea95e2135a1a62016cabadc0f5f3b62a14cb35b40acc681236ccc4df9bb2b34c0bf55de7cccd58dda262c7ff30df4d38cea8c852cca9cb3ca7d13131a6f1db1993a235c8a34d247045e0b62b3119a7f0a8d4cbcc68cfd9752c4512c00f4fc0967d515d71e832ee102bd5dc3324a718c16335ceb3d0fd3fabbb5603c0015f8403f238f494c670ad6441df1f1997484a7aadb8816ad91862c31f5bb9169b0c0b3cf5b48d9a78bba3b058a16a69ca63036c1160fdefcb0da1bd81c8877eab02918f6559c8f8af7a7ead6ba250adac35e5f28c91e6fb607396489178139edac236a4c6b87a73cc6a24c12724220effbd4ccbf37334ffa066f4de189d6dd461e7ff885c888"
+      },
+      "meta_key": "25924a3ab6d21198c13cc04c99773caa278536cc1462a42fdac732bc0d62218b",
+      "name": "three small files, one of them empty",
+      "sealed": "7e3836e3204e86fcbc73e49503e4adca80e668765d4ed4ba042ab2aaab343fe02991158478d1199b3e976d2d2cd91c80d3afe505f7e01ad92418637d6917e09e88eec34bc9eea07d34b6f113ea5f0f173e85948ff4f2",
+      "sealed_length": 86,
+      "sealed_sha256": "e30dcd5d688f238f7f2ca5e1cedecf8c8cd174f3109d4d8227e7c215ea0013c1",
+      "spare": [
+        {
+          "begins": 86,
+          "file_key": "7522834f8381c5d8f89c8f42205e9a75a0c8373f4eb90f3c55bcdc5950ddbd43",
+          "key_check": "524f7cd28fa73c568dca571d964b0583e4a15aaa4e00bed258d5055d03421b20",
+          "leaf": "ca18aea6a18dae7ab79fbe74a95e54c6ade90cb5e86b83349e9facdb06ef35a5",
+          "position": 3,
+          "stored": 0
+        },
+        {
+          "begins": 86,
+          "file_key": "4624c75e3fc7d471a83d64a3007693bbec221633e996918ea1a8e1a136fec3cf",
+          "key_check": "23ad384cf0aad9a0dba462285632efbc3cf65ea77ce74050e3784ad6e819b48a",
+          "leaf": "9ef1449a04a0b4e2dc33278c5cdbc6640015a770cff375cf42cee76e3c7b5465",
+          "position": 999,
+          "stored": 0
+        },
+        {
+          "begins": 86,
+          "file_key": "b5ead8a49bd98c5e37accbf7f059d97b6ccf0436052ec7648307943a48952bf2",
+          "key_check": "7b758e79eaf1c617df54ceddc8c92c41ada76ed5564be8155730a27049c78218",
+          "leaf": "0e71f0313befd3ba453c44b098f782fc2ad734e26e67f3363627b61ae6783cd1",
+          "position": 1000,
+          "stored": 0
+        },
+        {
+          "begins": 86,
+          "file_key": "a70beb3e87044b921ebcc8b1301f48000a5bcec502a728c055df5ecd8212188d",
+          "key_check": "b6d8188df410b0ba14966687d549a50f0c556e27df25284f3be113badcd15c8a",
+          "leaf": "9deb047f67a63a181c182e1c0dddb36462741b1335ff7271cb8fc5fe7be1a922",
+          "position": 1023,
+          "stored": 0
+        }
+      ],
+      "transfer": 1
+    },
+    {
+      "content_key": "b0e786085f41038f258687c7beee14f198f9f6050712c20b5e8f0136fb30525b",
+      "files": [
+        {
+          "begins": 0,
+          "file_key": "824522aa140f2d451089167a1bcc21ab431ffb92696e243600af7362940edbb3",
+          "key_check": "59373ebe697cfe40f17c3c1045abf8cdbe5b1bbe65624e7b2ce9e7f24e07e8b4",
+          "leaf": "e8d10791c19e4ea6455b2c4a688c18f5a13f1967b0b97312878b11b2abf2c909",
+          "name": "a.txt",
+          "position": 0,
+          "sealed": "f6716e2ee9f2a374355609cb668e56e20a78df81e3",
+          "sealed_sha256": "62fd2f80610de57718d1f310cc742da3e9ad66929c382de4577afea4b5d2bf14",
+          "size": 5,
+          "stored": 21
+        },
+        {
+          "begins": 21,
+          "file_key": "774d239652e84ca9a5677dcc6225b9fd3c4c5eb494795d8b2b516ba3a4585f0c",
+          "key_check": "517ee3c5b91182d5a0cf0796b3b4949087fd54eb4797b5759009198ad0bd0029",
+          "leaf": "dede6c2dfd10b365cfbc4eebd5ac803c662befb8b34ef6389c7b54ca234677bc",
+          "name": "empty",
+          "position": 1,
+          "sealed": "f5238e4734581e344cf50730affd1edb",
+          "sealed_sha256": "51a620245d8852cecff84765bac670540ccb4c40c8cc1a4150ed40fb1832beb7",
+          "size": 0,
+          "stored": 16
+        },
+        {
+          "begins": 37,
+          "file_key": "259760cbb15d1aceb1fc843d8e79c2a0097ed0e5bc6349365c90d388c46c0fcb",
+          "key_check": "1571e2cab93caaf7303890d4d48fdf7b433aad54fb5bfcaff07a0ebaaca26dc2",
+          "leaf": "cbdbff6d54f6d2efc9d862bf210d2bc4b6aeb332765b37c515218e981ed1fbcb",
+          "name": "films/long.bin",
+          "position": 2,
+          "sealed": null,
+          "sealed_sha256": "008d1a1615cab7aa42b5b710f4a179fe99e2483eaa05f9660bfe967b87f12622",
+          "size": 1048699,
+          "stored": 1048731
+        },
+        {
+          "begins": 1048768,
+          "file_key": "8c7ab1e3850dbb2daadcdf2bbbd724849fea76e0e9ef75be3b9a19c44c91b5b6",
+          "key_check": "dbabd277f065958f96d7e621e37e57c8f64adac44179201b7e3efd5ac60a0e1c",
+          "leaf": "60823f52c2e56e7a2865bfd9d0486e40d71ba3afa76d59105146c12e2548e8e2",
+          "name": "films/one chunk.bin",
+          "position": 3,
+          "sealed": null,
+          "sealed_sha256": "d6cff03d04782408cac87e5cfc99a577207ecdf123ab0bbb678af8c539c72090",
+          "size": 1048576,
+          "stored": 1048592
+        },
+        {
+          "begins": 2097360,
+          "file_key": "951059f713fd82933abb31a2bf0cc79d955e996b555b92c53106dca9bd1e86d8",
+          "key_check": "d5ee412d3a46177cb3771d586f51fe0a4fa9b01c3040bd88dc3b38a512ac66ec",
+          "leaf": "1b314584936f49d311f8675901ef4aaa794bc14589e4c83d1f967e0a9ff8b94c",
+          "name": "z.txt",
+          "position": 4,
+          "sealed": "aa08464fa8b517eaa0de0d8aa73c1076fceabb2aa3f4beed919f1011f3ea746f3a7d31786581e266b12145dadde62264c9",
+          "sealed_sha256": "1ea9eb34741b19b571844e0bccdccb6a1d62f332a3449b6c0419769c816d8f76",
+          "size": 33,
+          "stored": 49
+        }
+      ],
+      "id": "00000000000000000000000000000000",
+      "leaves_sha256": "a014b437fa775be61856b8003fb734977f6b9f02aaeda46cf151e44f77763be0",
+      "list_check": "6500e651c4b309ba03ac13d888cea7dec8e7d7bdd469d613b852de4f55e1231c",
+      "manifest": {
+        "json": "{\"v\":2,\"files\":[{\"name\":\"a.txt\",\"size\":5,\"sha256\":\"CLteXW6qwQSe3giT0w7QIrGk2bW0jbQUhx9Rycs1KD0\"},{\"name\":\"empty\",\"size\":0,\"sha256\":\"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\"},{\"name\":\"films/long.bin\",\"size\":1048699,\"sha256\":\"62CDWdP2tiN_WAVzyfV6CKsq7ZfVFeXZaaxVNkHEHqs\"},{\"name\":\"films/one chunk.bin\",\"size\":1048576,\"sha256\":\"YxuEAn1rnlK1OcToNzYi0jAy363GTWCvhzOckDfk92k\"},{\"name\":\"z.txt\",\"size\":33,\"sha256\":\"XY_P76mu63EfuO0eS31cipuvpG6OduaKoYrc5aEN9qs\"}]}",
+        "nonce": "b1b2b3b4b5b6b7b8b9babbbc",
+        "sealed": "b1b2b3b4b5b6b7b8b9babbbc7b8e021eb0da377c41a2717a79f88f4b2595cb73adbfc2623ab1b361938f1d7497ea56afc91fe1d3d8300030549b4b3c074da7b2e64bf4309ab3097eb945d6360c3d6a85c8b91cbc76a55188e5eef5da887180465edec7c718125a372dea4d03c0e88e516654a60c420e026f438dd2053f8b6c1bc1ee76d58b1232f08b50245236bb77c6f27a6fe888cf343e23d166168f195da1bb637e89cb5433ac3b77c801285d6d69c78c29aca8ccb7ef9e8c825414cb558ad3e101ee3894d6b103e7f2e09e014430d71fc660ba8842d4246c9ffadadc985ab6c2865f2a2153f07ae81acb167c0ef3ab76035819c77a0796f34b19e4783372ac72e32ed9972906452722c55466e07c8decc6adc6d74c4b1b42652c4033f2d2aeffb685a92989ed9ba009ad15a9944d3d93c7df7fa71f70b63aeaaf08f49a13646a8780f87329f9cef1251c769d5926334adf9d347dad30136f9223d6fbcc9b192f2c50ceaceb9e5bfc9c3e37374cd316bd2f10db8fd1db9519c3a51459f804873ef3af584af96da40c355ea23c1086265aa2b97f41cc6a9027876d0d48392bad1a1eb8386879933c711d12c8a13a88ff9892467cb2de60432bb058574634fbcc50aab057278d70f704eb1b7799191c44cd0f605b7a93a6d5c90435472455d722720b2a603adb406e773b27f6c02f68472768e2242e21a620c7c6beb6f8bf4e978b65591982913a71e8ce60bb87901e88aac251c242e12f25253a12"
+      },
+      "meta_key": "9787e4520e5483d63ecacefd7174dd94ae9eabac8c88f0c5ccaa9309301aa54d",
+      "name": "an empty file, one longer than a chunk and one of exactly a chunk",
+      "sealed": null,
+      "sealed_length": 2097409,
+      "sealed_sha256": "d3ce03bc525a0463ec70a0127619b83169ad77c508a8b769a80bd4542027762b",
+      "spare": [
+        {
+          "begins": 2097409,
+          "file_key": "e87498354dec4e1c299a69633d66a7094b7d4f282b772bd80fd309bec8c366e0",
+          "key_check": "8fb8846f5132d1d25b35df04b51b3f6e0f059a948afc0c792d0c4d142a92d934",
+          "leaf": "b44169127f9da68db2975dc36f8437d9bb7ee0ccc438783249956cd8f4599a87",
+          "position": 5,
+          "stored": 0
+        },
+        {
+          "begins": 2097409,
+          "file_key": "9ba615c136a1c49fd4c610ed325f6916fbcc9d9b977036d0ad4e149f2ecfefe8",
+          "key_check": "f30e44433e17a85472a87e130213d0eead1da0a7aaa25320f5b29c6986e580f0",
+          "leaf": "244465eb36c527cb67c172b2e6442a43fd1966faa96f165050d528a03e57499e",
+          "position": 999,
+          "stored": 0
+        },
+        {
+          "begins": 2097409,
+          "file_key": "be309e2f71245d7c22e70fcffe839da6b04629d210063b7456aa2134d202332d",
+          "key_check": "a731e5b4cdd20706564a7a8438381cc53fe7bb2183e6e6761f8a93a762578905",
+          "leaf": "4b5d904551f8abe1437a075f4848bc3d5f982bd085c706ce9946ec4e9bd4a943",
+          "position": 1000,
+          "stored": 0
+        },
+        {
+          "begins": 2097409,
+          "file_key": "01a0f89bf0f0f6aefbf113a30c6630f2f01a42c9c69f37029783aae8ad9257e5",
+          "key_check": "46c75804d8d1f94303efb439e0288a35d5f56f565f63768b84c7fee00107e92c",
+          "leaf": "67783da59f6c0240908ed3a931002c676e89ac93393edbf192d9de6d65c1fabb",
+          "position": 1023,
+          "stored": 0
+        }
+      ],
+      "transfer": 0
+    }
+  ]
+}

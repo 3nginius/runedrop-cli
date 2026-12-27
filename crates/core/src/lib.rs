@@ -19,6 +19,7 @@ pub mod encoding;
 mod error;
 pub mod kdf;
 pub mod link;
+pub mod list;
 pub mod manifest;
 pub mod pow;
 mod sealed;

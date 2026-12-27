@@ -14,7 +14,7 @@ use crate::kdf::{KEY_LEN, PASSWORD_SALT_LEN};
 use crate::link::{ID_LEN, LinkSecret, SECRET_LEN, TransferId};
 use crate::manifest::Manifest;
 use crate::sealed::NONCE_LEN;
-use crate::{Error, stream, transfer};
+use crate::{Error, list, stream, transfer};
 
 fn fail(error: Error) -> JsError {
     JsError::new(error.code())
@@ -190,6 +190,45 @@ impl TransferKeys {
 #[wasm_bindgen(js_name = keyCheck)]
 pub fn key_check(content_key: &[u8]) -> Result<Vec<u8>, JsError> {
     Ok(transfer::key_check(&array::<KEY_LEN>(content_key)?).to_vec())
+}
+
+/// The key of the file at `position` (from 0, in manifest order) of a transfer whose files are
+/// sealed apart, made from the transfer's content key and its 16-byte id. Import it into
+/// WebCrypto as non-extractable straight away, then overwrite the returned array. Fails with
+/// `invalid-length` for a position that no list has (1024 or more, or not a whole number).
+#[wasm_bindgen(js_name = fileKey)]
+pub fn file_key(content_key: &[u8], id: &[u8], position: f64) -> Result<Vec<u8>, JsError> {
+    let position = whole(position)?;
+    if position >= list::LEAVES as u64 {
+        return Err(fail(Error::InvalidLength));
+    }
+    let id = TransferId::from_bytes(array::<ID_LEN>(id)?);
+    Ok(list::file_key(&array::<KEY_LEN>(content_key)?, &id, position as u32).to_vec())
+}
+
+/// All 1024 leaves of the list of a transfer whose files are sealed apart, back to back
+/// (32 768 bytes). `sizes` are the files' plaintext sizes in manifest order, two at least. A
+/// saver sends the leaves as they are, and the sender their `listCheck`.
+#[wasm_bindgen(js_name = listLeaves)]
+pub fn list_leaves(content_key: &[u8], id: &[u8], sizes: &[f64]) -> Result<Vec<u8>, JsError> {
+    let id = TransferId::from_bytes(array::<ID_LEN>(id)?);
+    let sizes = sizes
+        .iter()
+        .map(|size| whole(*size))
+        .collect::<Result<Vec<u64>, JsError>>()?;
+    list::leaves(&array::<KEY_LEN>(content_key)?, &id, &sizes)
+        .map(|leaves| leaves.concat())
+        .map_err(fail)
+}
+
+/// The list check of a transfer whose files are sealed apart: the hash of its 1024 leaves, as
+/// `listLeaves` returns them. It is what the server is given in place of a key check when such
+/// a transfer is made.
+#[wasm_bindgen(js_name = listCheck)]
+pub fn list_check(leaves: &[u8]) -> Result<Vec<u8>, JsError> {
+    list::list_check(leaves)
+        .map(|check| check.to_vec())
+        .map_err(fail)
 }
 
 /// Incremental SHA-256, for a file's fingerprint in the manifest. WebCrypto's `digest` needs the

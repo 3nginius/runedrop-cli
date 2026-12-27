@@ -17,6 +17,14 @@ use hyper_util::rt::TokioExecutor;
 
 use crate::USER_AGENT;
 
+/// Name and value of the header every request to the API carries. It says that this reader
+/// knows version 2 manifests, whose files are sealed apart, and the stretches of a file that
+/// lies inside another object. To a reader that does not say so, the server refuses both with
+/// `newer-reader-needed` before anything is counted. A [`Transport`] of its own has to send
+/// it as [`Http`] does.
+pub const READER_HEADER: &str = "runedrop-reader";
+pub const READER_VERSION: &str = "2";
+
 /// An HTTP response.
 #[derive(Debug, Clone)]
 pub struct Reply {
@@ -56,7 +64,8 @@ impl NoAnswer {
 /// Sends requests to the API and to storage. [`Http`] is the network implementation. Tests can
 /// implement it to answer requests in-process.
 pub trait Transport: Send + Sync + 'static {
-    /// `POST`s a JSON body to the API endpoint `path`, which starts with `/api/`.
+    /// `POST`s a JSON body to the API endpoint `path`, which starts with `/api/`, with the
+    /// header [`READER_HEADER`].
     fn post(
         &self,
         path: &str,
@@ -169,7 +178,8 @@ impl Transport for Http {
             .method(Method::POST)
             .uri(format!("{}{path}", self.base))
             .header(header::CONTENT_TYPE, "application/json")
-            .header(header::USER_AGENT, USER_AGENT);
+            .header(header::USER_AGENT, USER_AGENT)
+            .header(READER_HEADER, READER_VERSION);
         if let Some(authorization) = authorization {
             request = request.header(header::AUTHORIZATION, authorization);
         }
@@ -295,7 +305,7 @@ fn check_base(base: &str) -> Result<(String, bool), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::check_base;
+    use super::*;
 
     #[test]
     fn a_server_is_https_or_this_computer() {
@@ -319,5 +329,83 @@ mod tests {
         ] {
             assert!(check_base(refused).is_err(), "{refused}");
         }
+    }
+    /// Every request to the API says which reader this is. A request to storage does not:
+    /// storage holds sealed bytes and is told nothing about who reads them.
+    #[tokio::test]
+    async fn every_request_to_the_api_names_the_reader() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        // Answers two requests, each on a connection of its own, and returns their heads.
+        let server = std::thread::spawn(move || {
+            let mut heads = Vec::new();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                let head = loop {
+                    let read = stream.read(&mut buffer).unwrap();
+                    assert_ne!(read, 0, "the request ended early");
+                    request.extend_from_slice(&buffer[..read]);
+                    let text = String::from_utf8_lossy(&request);
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    let length = head
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")?
+                                .trim()
+                                .parse()
+                                .ok()
+                        })
+                        .unwrap_or(0);
+                    if body.len() >= length {
+                        break head.to_owned();
+                    }
+                };
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+                    )
+                    .unwrap();
+                heads.push(head);
+            }
+            heads
+        });
+
+        let http = Http::new(&base).unwrap();
+        let reply = http
+            .post("/api/transfers/x/open", None, Bytes::from_static(b"{}"))
+            .await
+            .unwrap();
+        assert_eq!((reply.status, &reply.body[..]), (200, &b"{}"[..]));
+        let reply = http
+            .get(&format!("{base}/object"), Some((0, 2)), 2)
+            .await
+            .unwrap();
+        assert_eq!(reply.status, 200);
+
+        let heads = server.join().unwrap();
+        let names_reader = |head: &str| {
+            head.lines()
+                .any(|line| line.eq_ignore_ascii_case("runedrop-reader: 2"))
+        };
+        assert!(
+            heads[0].starts_with("POST /api/transfers/x/open "),
+            "{}",
+            heads[0]
+        );
+        assert!(names_reader(&heads[0]), "{}", heads[0]);
+        assert!(heads[1].starts_with("GET /object "), "{}", heads[1]);
+        assert!(heads[1].contains("bytes=0-1"), "{}", heads[1]);
+        assert!(
+            !heads[1].to_ascii_lowercase().contains("runedrop-reader"),
+            "{}",
+            heads[1]
+        );
     }
 }
