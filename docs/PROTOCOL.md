@@ -135,9 +135,39 @@ transfer with a new secret.
 The limit is 100 GiB of plaintext per transfer (102 400 chunks, 6400 parts). The service lets only
 transfers kept on a paid plan use it; without a plan the limit is 5 GiB. Uploads of up to 50 GiB
 send 8 sealed chunks per part (8 388 736 bytes), larger ones 16 (16 777 472 bytes), so all parts
-but the last are the same size and no upload has more than 6400 of them: storage takes ten
-thousand at most. The size is the stored size's to decide (`part_size` in
+but the last are the same size and no upload has more than 6400 of them, or 6401 where the files
+are sealed apart (below): storage takes ten thousand at most. The size is the stored size's to decide (`part_size` in
 `crates/core/src/stream.rs`), and the server names it when the upload begins.
+
+### Files sealed apart
+
+A transfer of several files whose sender lets others save them is sealed in a second way, so that
+one of its files can be kept, and given on, without the others. Each file is a content stream of its
+own, under a key of its own:
+
+```
+file key i = HKDF-SHA-512(content key), no salt, 32 bytes out,
+             info = "runedrop/v1/file-content" ‖ 0x00 ‖ id ‖ i as 4 bytes
+```
+
+`i` is the file's position in the manifest, from 0. The stored object is the files' sealed streams
+in that order, one after another, with nothing between them. In every file the chunks count from 0
+and the last one is marked as last, and a file with no bytes is one sealed chunk of 16 bytes. So
+file `i` begins at the sum of the stored sizes of the files before it, and is stored exactly as
+it would be in an object of its own.
+
+The content key seals nothing in such a transfer: it only makes the file keys. A file key does not
+lead back to it, nor to another file's key. The manifest says which of the two ways was used (`v`,
+below), so a content key is never used both ways.
+
+An upload is cut into parts by the stored size, as always, and a part may now end inside a chunk. The
+rule above still holds: such a chunk is sealed once, and its bytes are divided between the two parts.
+
+The stored size of such a transfer is the sum of its files' stored sizes: up to 16 bytes more for each
+file after the first than that of one stream. The server is told when the transfer is made that it is
+sealed this way (its list check, "Saving a shared file", below). Of the stored size it then asks only
+that it is at least 32 bytes, and at most that of the largest single stream and 16 bytes for each of 999
+files more. The limit on what a transfer may hold stays one on the files' own bytes.
 
 ## Manifest
 
@@ -167,7 +197,7 @@ the length of their names. The server stores the sealed manifest and cannot read
 A manifest comes from whoever made the link, so the reader validates it after decrypting and
 refuses the transfer if any rule is broken:
 
-- version 1; between 1 and 1000 files; total size at most 100 GiB;
+- version 1 or 2; between 1 and 1000 files; total size at most 100 GiB;
 - every path at most 1024 bytes, 16 levels, 255 bytes per segment;
 - no empty segment, no `.` or `..`, no `\` or `:`, no control characters, no bidirectional
   override characters;
@@ -175,6 +205,25 @@ refuses the transfer if any rule is broken:
 - media types are printable ASCII; fingerprints decode to 32 bytes.
 
 Unknown JSON fields are ignored.
+
+**Version 2** is the manifest of a transfer whose files are sealed apart ("Files sealed apart", above),
+and is the same in everything else:
+
+```json
+{"v":2,"files":[{"name":"a.txt","size":5,"sha256":"…"},{"name":"b.txt","size":9,"sha256":"…"}]}
+```
+
+It lists at least two files and carries no `key`, neither beside the list nor on a file. It is the
+manifest of a transfer only: a share link and a file of My files have version 1. A reader goes by `v`
+alone. It refuses a manifest that breaks these rules, and an object whose stored size is not the sum of
+its files' stored sizes, and it reads and checks the one chunk of a file with no bytes.
+
+A reader from before version 2 refuses all of them, before it asks for a download address, so nothing is
+counted and nothing is read wrongly. What it says of them is misleading, though: that the link is damaged.
+So a reader that knows version 2 says so with every request, in the header `RuneDrop-Reader: 2`. To
+one that does not, the server refuses the list of a transfer sealed apart, and the address of a file
+that lies inside another object ("Several files of one transfer", below), with `newer-reader-needed`
+and before anything is counted.
 
 ## Accounts
 
@@ -834,6 +883,40 @@ says nothing about a content key, which is 32 random-looking bytes. Where that k
 depends on a password, somebody with both the link and a stolen database could test guesses against
 it, as they already can against the verifier of the password proof.
 
+**The list check.** For a transfer whose files are sealed apart, the sender declares every file at
+once, in 32 bytes. They are the hash of a list of 1024 leaves, one for each position a manifest can have
+and some to spare:
+
+```
+leaf i     = SHA-256("runedrop/v1/list-leaf" ‖ 0x00 ‖ i as 4 bytes ‖ begins as 8 bytes
+                     ‖ stored size as 8 bytes ‖ key check of file key i)
+list check = SHA-256("runedrop/v1/list" ‖ 0x00 ‖ leaf 0 ‖ leaf 1 ‖ … ‖ leaf 1023)
+```
+
+`begins` is where the file's sealed stream begins in the object. At a position where the manifest has no
+file, `begins` is the sum of all the files' stored sizes and the stored size is 0; its file key is made
+like any other. The server is given the list check when the transfer is made, in the place of a key check
+and never beside one, and returns it to nobody. To save files, a browser sends all 1024 leaves once,
+and for each file it wants what is in its leaf. The server makes that leaf from what was sent, compares it
+with the one at the file's position, and compares the hash of all of them with the list check.
+
+It refuses a position of 1000 or more, a stored size that no sealed stream has (so every spare leaf), a
+stretch that reaches beyond the object, and one that overlaps a stretch of the same object that it has
+written down for another position. An honest list has no overlaps. A sender who declared one file
+at many positions could otherwise have it saved anew each time it was blocked.
+
+What the server learns: that a transfer has two files or more, when it is made; and of a file that
+somebody saves, its position, where it begins and its stored size. With them it learns how many files
+come before it and how many bytes those hold together, how many bytes come after it, and of the last
+file that it is the last. Of files that nobody saves it learns no more than that. The leaves tell it
+nothing: each holds the hash of a key that nobody can guess.
+
+A saver's browser makes the leaves from the manifest its link opened. If the sender declared something
+else than they show, the save is refused: a saver keeps what their link showed them, or nothing.
+
+For a reported link to such a transfer the operator's page makes the list check from the link, and the
+key check of each file that somebody saved, and the server answers for each whether it is the same.
+
 **What the browser sends.** One request with the saver's session, or an API key that may write, and:
 the link's id, its auth token and its password proof if it has one; the mark of the vault; and for
 each file its *position in the link's list*, the new id, the new tokens, the key check, the sealed
@@ -853,10 +936,11 @@ stands for is the server's to look up, so that nobody can save what their link d
 - the saver's plan and vault, the number of files, the room for the full stored size of each, and the
   hourly allowance for uploads, of which each saved file uses one.
 
-**Which links can be saved from.** Share links to files of My files, and links to transfers of one
-file, kept or not. The server cannot count the files in a sealed manifest: that a transfer of several
-files is not saved is the page's doing, and a program that saves one makes a record that readers
-refuse.
+**Which links can be saved from.** Share links to files of My files, and links to transfers, kept or
+not: of one file, or of several that are sealed apart. The server cannot count the files in a sealed
+manifest. It goes by what the sender declared when the transfer was made: a key check for one file, a
+list check for several. That files sealed as one stream are not declared as one file is the page's
+doing, and a program that does so makes records that readers refuse.
 
 The sender decides for each link, and the server holds to it. A link made before this existed cannot
 be saved from: its sender was told that deleting the file removes it. A link with a download limit
@@ -950,6 +1034,62 @@ link with it. What a saver keeps does not. Two things follow.
   not its object is ever moved. A file the account has already counts nothing. Until an object has
   been moved, its bytes count against the room that transfers without a plan share.
 
+**Several files of one transfer.** What a saver keeps of such a transfer is a *section* of its object:
+the sealed stream of one file, whole. The server writes a section down as an object with a random id
+of its own, and with it the object it lies in, its position, where it begins, its stored size and its
+key check, all of them as the sender declared them. A position has one section at most for as long as the
+object is written down, also when no record names it any more and only a hold keeps it. Whoever saves the
+same file of the same transfer gets a record of the same section. Nothing is saved from an object that is
+blocked, nor at a position whose section is. The account that keeps a transfer may save a file of it like
+anybody else, and pays for it like anybody else.
+
+In what follows a transfer *has ended* when its record is removed, or is withdrawn because a hold keeps
+it. A section is an object to the seven rules, to the allowances and to the sums of what accounts keep, with
+its own size. These rules come on top:
+
+1. *A section that lies in an object has no bytes of its own.* It has no store and no key, leaves nothing
+   behind, and adds nothing to any sum of what is stored. When its last record and its last hold are
+   gone, its row goes, and no store is asked for anything.
+2. *An object in which a section lies is not going,* whatever became of its records and holds, and its row
+   is not deleted. It is going in the step that takes the last section out of it, or lets the last one
+   go, if its transfer has ended and no hold is on it. This follows from what is written down, and is not
+   a step of its own that a crash could leave out.
+3. *No address of the object is handed out for a section.* While the transfer lasts nothing is copied. A
+   reader asks to download the section, which is counted at the section's size, and gets a pass. With
+   it, it asks for the stretches it wants, counted in the section's own bytes. For each the server answers
+   with an address that fetches those bytes and no others, good for ten minutes, and the range to ask
+   storage for. The rest of the object opens under no key the holder was given, and no address they were
+   given reaches it. The same requests go on working when the section is copied out in the meantime.
+4. *When the transfer has ended,* kept or not, the server copies out each section that a record names, a
+   withdrawn one too, sealed as it is, to where kept files lie, under `keep/` and the section's id. A
+   section that is blocked, or that only a hold still needs, goes to `held/` and its id in the same way. The
+   copy is whole before the record of the section changes, and that step looks again whether the transfer
+   has ended, neither is going, the object is not blocked, and the section goes to where it should; if
+   not, the copy is given up. From then on the section is an object like any other and lies in no other.
+   Its position, where it began and its key check stay with it; which object it came from is forgotten
+   with that object.
+5. *The object goes with what nobody saved* as soon as rule 2 lets it, at once, as a transfer does from which
+   nothing was saved. An address of a stretch that was handed out just before then finds nothing. The
+   reader asks for the stretch again, and is given one for where the section lies now.
+6. *A block on the object is on every section of it* that is still written down as its own, those copied
+   out as well. While it stands no section is copied out. A block on a section, begun for a saver's
+   own share link, is on that section only: the transfer's own link goes on handing out the same bytes until
+   the object is blocked too, and the operator's page says so. When a blocked object goes because its
+   block outlived its holds, or because an operator removed it, its sections go with all their records.
+7. *A hold on the object keeps all of it.* Its sections are copied out when the transfer ends all the same:
+   when they move must not tell anybody of the hold. The object is set aside only when its transfer has
+   ended and no section that somebody may fetch lies in it, and what it leaves at its old address goes
+   at the same moment as it would without the hold.
+8. *A hold on a section* covers, besides the record it was begun for, the record of the transfer the
+   section came from, as the uploader's, for as long as the object is written down. The fingerprint of a
+   held section is of its own bytes, wherever they lie. A blocked section is not set aside while the
+   transfer lasts, since that would take the transfer along: no new address is given for it, and those
+   given before run out within ten minutes.
+9. *A report of the transfer's link* notes the object. When the object goes, the sections that came from
+   it take its place in the reports that are still open.
+10. *After the database is restored from a copy* a section may be said to lie in an object that is gone,
+    because it was copied out later. If its own key holds an object of its size, it lies there.
+
 **Considered, and not chosen.**
 
 - *A copy in the store for kept files at the first save from a link that expires.* It stores the bytes
@@ -960,6 +1100,23 @@ link with it. What a saver keeps does not. Two things follow.
   is what saving is meant to avoid.
 - *Finding equal files of different uploaders.* It takes keys made from the content, and then anyone
   who has a file can find out whether somebody stores it here.
+- *Several files as one stream, and a record of a stretch of it.* The stretch would open under the key
+  of the whole transfer. Whoever saved one file and shared it on would hand out the key to all the
+  others, and the files at both of its ends would be cut in the middle of a chunk.
+- *One object for each file of every transfer.* It needs no sections, but the server would learn the
+  number of files in every transfer and the size of each, whether or not anybody ever saves one, and
+  a folder of a thousand small files would be a thousand uploads.
+- *Saving a transfer of several files whole, as one thing.* A saver would pay for files they did not
+  want, and could delete none of them to have its space back.
+- *Declaring the files openly when the transfer is made.* It is simpler, and tells the server the number
+  and the sizes of the files in every transfer.
+- *A hash tree over the leaves.* A save would send ten hashes for each file and not a list of 1024. It
+  binds and hides the same, and is one more thing to get wrong.
+- *Copying a section when it is saved.* It needs almost none of the ten rules. It stores the bytes twice
+  while the transfer lasts, for good when that is kept, and how long a save takes would tell a saver
+  whether somebody saved the file before.
+- *Handing out the address of the whole object for a section.* Whoever saved the smallest file of a transfer
+  could fetch all of it, counted as that file, also after its sender deleted it.
 - *Not recording which object an account's file names.* The server has to delete files when a plan
   ends, block them after a report and count them, with the owner's browser closed. It cannot do that
   with a name only the browser can read.
@@ -1052,6 +1209,18 @@ rest, and work again when it has one.
 `crates/core/tests/vectors/v1.json` holds, for fixed inputs: every derived key and verifier, the
 check value of each content key, the intermediate Argon2id salt and output, sealed chunks, hashes of sealed streams at the chunk
 boundaries, and sealed manifests. Byte `i` of every test plaintext is `i mod 251`.
+`v1-apart.json` holds two of those transfers with their files sealed apart: each file's key and
+its key check, where its sealed stream begins in the object and its stored size, its leaf, four of
+the leaves at positions without a file (the first, 999, 1000 and 1023), the SHA-256 of all 1024
+leaves back to back, the list check, and the sealed version 2 manifest. One object is three small
+files, one of them empty, and is given whole. The other has an empty file, a file longer than a chunk
+and one of exactly a chunk, and is given by its length and the hashes of its streams. Under `refused`
+it holds what a reader must refuse of the small one: manifests (an unknown version, none, version 2
+with one file, with a key beside the list, on one file and on every file), objects (cut short, a
+stream missing, bytes after the end, two streams exchanged, the files sealed as one stream, under
+the content key, under each other's keys, under another transfer's file keys, a changed byte) and
+stored sizes that are not the sum. `stored_size` holds the least and the most a transfer sealed apart
+is stored as, and sizes outside them.
 `v1-account.json` holds the same for accounts: the Argon2id output, login proof, verifier and
 password key for a password, a recovery code as text and its key, both wrapped copies of the
 vault key, sealed items, and the item ids made from names. Under `by_service` it holds an
