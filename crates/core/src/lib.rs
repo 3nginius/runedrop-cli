@@ -1,8 +1,8 @@
 //! RuneDrop protocol v1.
 //!
 //! This crate is the one implementation of everything that decides how bytes are protected: the
-//! link format, the key schedule, chunk sealing, the sealed manifest, and account keys and
-//! vaults. It builds natively, for the server and the `runedrop` CLI, and to WebAssembly for the
+//! link format, the key schedule, chunk sealing, the sealed manifest, previews, and account keys
+//! and vaults. It builds natively, for the server and the `runedrop` CLI, and to WebAssembly for the
 //! browser. Both sides run the same code, so they can't drift apart. The protocol spec
 //! (PROTOCOL.md) describes the format, and the known-answer files in `tests/vectors/` pin it.
 //!
@@ -22,6 +22,7 @@ pub mod link;
 pub mod list;
 pub mod manifest;
 pub mod pow;
+pub mod preview;
 mod sealed;
 pub mod stream;
 pub mod transfer;

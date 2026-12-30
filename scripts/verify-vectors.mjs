@@ -3,7 +3,8 @@
 // Part 1 implements the protocol again from docs/PROTOCOL.md with Node's own HKDF, Argon2id and
 // X25519, and WebCrypto's AES-GCM, the API browsers use for bulk encryption. It has to reproduce
 // crates/core/tests/vectors/v1.json (transfers), v1-apart.json (transfers whose files are sealed
-// apart), v1-account.json (accounts) and v1-api-key.json (API keys) byte for byte.
+// apart), v1-previews.json (previews), v1-account.json (accounts) and v1-api-key.json (API keys)
+// byte for byte.
 //
 // Part 2 loads the WebAssembly build of the Rust core and runs it against the same files, so the
 // code that ships to browsers is tested too.
@@ -78,12 +79,20 @@ async function sealManifest(metaKey, id, nonce, json) {
 function deriveTransfer(id, secret, password) {
   const auth = kdf(secret, 'auth', id);
   if (password === null) {
-    return { auth, content: kdf(secret, 'content', id), meta: kdf(secret, 'meta', id), salt: null, stretched: null, proof: null };
+    return { auth, content: kdf(secret, 'content', id), meta: kdf(secret, 'meta', id), previews: kdf(secret, 'previews', id), salt: null, stretched: null, proof: null };
   }
   const salt = kdf(secret, 'password-salt', id).subarray(0, 16);
   const stretched = stretch(password.normalize('NFKC'), salt);
   const ikm = concat(secret, stretched);
-  return { auth, salt, stretched, proof: kdf(ikm, 'password-proof', id), content: kdf(ikm, 'content+password', id), meta: kdf(ikm, 'meta+password', id) };
+  return {
+    auth,
+    salt,
+    stretched,
+    proof: kdf(ikm, 'password-proof', id),
+    content: kdf(ikm, 'content+password', id),
+    meta: kdf(ikm, 'meta+password', id),
+    previews: kdf(ikm, 'previews+password', id),
+  };
 }
 
 // ---------------------------------------------------------------- part 1: independent implementation
@@ -313,6 +322,134 @@ for (const a of apart.transfers) {
   same('independent / sealed apart / most stored size', bounds.most, most);
   same('independent / sealed apart / the bounds are allowed', allowed(bounds.least) && allowed(bounds.most), true);
   same('independent / sealed apart / sizes outside the bounds', bounds.outside.some(allowed), false);
+}
+
+// Previews (crates/core/tests/vectors/v1-previews.json): their keys, what is kept of a picture an
+// encoder wrote, what is sealed, and what a reader refuses.
+
+const previews = JSON.parse(readFileSync(`${root}crates/core/tests/vectors/v1-previews.json`, 'utf8'));
+const PREVIEW = 16_384;
+const unb64 = (text) => new Uint8Array(Buffer.from(text, 'base64url'));
+const four = (value) => new Uint8Array([value >>> 24, value >>> 16, value >>> 8, value]);
+const small = (width, height) => width > 0 && width <= 512 && height > 0 && height <= 512;
+
+const previewKey = (previewsKey, id, slot) =>
+  new Uint8Array(hkdfSync('sha512', previewsKey, new Uint8Array(0), concat(Buffer.from('runedrop/v1/preview\0'), id, four(slot)), 32));
+
+async function sealPreview(key, nonce, picture) {
+  const plain = new Uint8Array(PREVIEW - 12 - TAG);
+  plain.set(four(picture.length));
+  plain.set(picture, 4);
+  return concat(nonce, await aesSeal(await aesKey(key), nonce, plain, Buffer.from('runedrop/v1/preview\0')));
+}
+
+/** The chunks of a WebP: name, body, and all of it with its padding. Null for a broken one. */
+function webpChunks(bytes) {
+  const view = Buffer.from(bytes);
+  if (view.length < 12 || view.toString('latin1', 0, 4) !== 'RIFF' || view.toString('latin1', 8, 12) !== 'WEBP' || view.readUInt32LE(4) !== view.length - 8) return null;
+  const chunks = [];
+  for (let at = 12; at < view.length; ) {
+    if (at + 8 > view.length) return null;
+    const length = view.readUInt32LE(at + 4);
+    const end = at + 8 + length + (length % 2);
+    if (end > view.length) return null;
+    chunks.push({ name: view.toString('latin1', at, at + 4), body: view.subarray(at + 8, at + 8 + length), whole: view.subarray(at, end) });
+    at = end;
+  }
+  return chunks;
+}
+
+/** The segments of a JPEG up to its end, each scan with its data. Null for a broken one. */
+function jpegSegments(bytes) {
+  const view = Buffer.from(bytes);
+  const segments = [];
+  if (view.length < 4 || view.readUInt16BE(0) !== 0xffd8) return null;
+  for (let at = 2; at + 2 <= view.length; ) {
+    if (view[at] !== 0xff) return null;
+    const marker = view[at + 1];
+    if (marker === 0xd9) return { segments, after: view.length - at - 2 };
+    if (at + 4 > view.length) return null;
+    let end = at + 2 + view.readUInt16BE(at + 2);
+    const body = view.subarray(at + 4, end);
+    if (marker === 0xda) while (end < view.length && !(view[end] === 0xff && view[end + 1] !== 0 && !(view[end + 1] >= 0xd0 && view[end + 1] <= 0xd7))) end += 1;
+    if (end > view.length) return null;
+    segments.push({ marker, body, whole: view.subarray(at, end) });
+    at = end;
+  }
+  return null;
+}
+
+const DRAWN = [0xe0, 0xee, 0xdb, 0xc4, 0xdd, 0xc0, 0xc1, 0xc2, 0xda];
+
+/** What is kept of a picture that an encoder wrote. Null for one that no preview is made of. */
+function cleanPicture(bytes) {
+  const chunks = webpChunks(bytes);
+  if (chunks) {
+    // The one lossy picture, without what stands around it. Not with transparency, not lossless, not moving.
+    const pictures = chunks.filter(({ name }) => name === 'VP8 ');
+    const header = chunks.find(({ name }) => name === 'VP8X');
+    if (pictures.length !== 1 || chunks.some(({ name }) => name === 'VP8L' || name === 'ALPH') || (header && (header.body[0] & 0x02) !== 0)) return null;
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(pictures[0].whole.length + 4);
+    return concat(Buffer.from('RIFF'), length, Buffer.from('WEBP'), pictures[0].whole);
+  }
+  const { segments } = jpegSegments(bytes);
+  return concat([0xff, 0xd8], ...segments.filter(({ marker }) => DRAWN.includes(marker)).map(({ whole }) => whole), [0xff, 0xd9]);
+}
+
+/** The type and size of a picture a preview may be, or null. */
+function pictureOf(bytes) {
+  const chunks = webpChunks(bytes);
+  if (chunks) {
+    // One lossy picture and no other chunk.
+    if (chunks.length !== 1 || chunks[0].name !== 'VP8 ' || chunks[0].body.length < 10) return null;
+    const { body } = chunks[0];
+    if ((body[0] & 1) !== 0 || body[3] !== 0x9d || body[4] !== 0x01 || body[5] !== 0x2a) return null;
+    const [width, height] = [body.readUInt16LE(6), body.readUInt16LE(8)];
+    return small(width, height) ? { type: 'image/webp', width, height } : null;
+  }
+  const found = jpegSegments(bytes);
+  if (!found || found.after !== 0 || found.segments.some(({ marker }) => !DRAWN.includes(marker))) return null;
+  const frames = found.segments.filter(({ marker }) => marker >= 0xc0 && marker <= 0xc2);
+  if (frames.length !== 1 || !found.segments.some(({ marker }) => marker === 0xda)) return null;
+  const [height, width] = [frames[0].body.readUInt16BE(1), frames[0].body.readUInt16BE(3)];
+  return small(width, height) ? { type: 'image/jpeg', width, height } : null;
+}
+
+const slotsFor = (marked) => 2 ** Math.ceil(Math.log2(marked));
+const mostSlots = (stored) => 2 ** Math.floor(Math.log2(Math.min(1024, Math.max(1, Math.floor(stored / PREVIEW)))));
+
+same('independent / previews / protocol version', previews.protocol, 1);
+for (const p of previews.pictures) {
+  const at = `independent / previews / ${p.what} /`;
+  const cleaned = cleanPicture(unb64(p.encoded));
+  same(`${at} what is kept`, b64url(cleaned), p.cleaned);
+  same(`${at} what it is`, JSON.stringify(pictureOf(cleaned)), JSON.stringify({ type: p.type, width: p.width, height: p.height }));
+}
+for (const p of previews.refused.pictures) same(`independent / previews / refused: ${p.what}`, pictureOf(unb64(p.picture)), null);
+for (const p of previews.refused.encoded) same(`independent / previews / not made of: ${p.what}`, cleanPicture(unb64(p.encoded)), null);
+for (const row of previews.rows.slots) same(`independent / previews / slots for ${row.marked}`, slotsFor(row.marked), row.slots);
+for (const row of previews.rows.most) same(`independent / previews / most in ${row.stored} bytes`, mostSlots(row.stored), row.most);
+for (const p of previews.transfers) {
+  const t = vectors.transfers[p.transfer];
+  const at = `independent / previews / ${t.name} /`;
+  const key = derived[p.transfer].previews;
+  same(`${at} previews key`, hex(key), p.previews_key);
+  for (const s of p.sealed) {
+    const own = previewKey(key, unhex(t.id), s.slot);
+    same(`${at} key of slot ${s.slot}`, hex(own), s.preview_key);
+    const picture = s.picture === null ? new Uint8Array(0) : unb64(previews.pictures[s.picture].cleaned);
+    const sealed = await sealPreview(own, unhex(s.nonce), picture);
+    same(`${at} slot ${s.slot}, sealed length`, sealed.length, s.sealed_length);
+    same(`${at} slot ${s.slot}, sealed SHA-256`, hex(sha256(sealed)), s.sealed_sha256);
+  }
+}
+for (const m of previews.manifests) {
+  const t = vectors.transfers[m.transfer];
+  const at = `independent / previews / ${m.what} /`;
+  same(`${at} manifest`, hex(await sealManifest(derived[m.transfer].meta, unhex(t.id), unhex(m.nonce), m.json)), m.sealed);
+  let next = 0;
+  same(`${at} slots`, JSON.stringify(JSON.parse(m.json).files.map((file) => (file.preview ? next++ : null))), JSON.stringify(m.slots));
 }
 
 // Accounts (crates/core/tests/vectors/v1-account.json): keys derived from a password and from a
@@ -591,6 +728,46 @@ if (!process.argv.includes('--no-wasm')) {
     }
     keys.free();
   }
+
+  for (const p of previews.transfers) {
+    const t = vectors.transfers[p.transfer];
+    const at = `wasm / previews / ${t.name} /`;
+    const keys = new wasm.TransferKeys(unhex(t.id), unhex(t.secret), t.password ?? undefined);
+    for (const s of p.sealed) {
+      const key = keys.previewKey(s.slot);
+      same(`${at} key of slot ${s.slot}`, hex(key), s.preview_key);
+      const picture = s.picture === null ? undefined : previews.pictures[s.picture];
+      const sealed = wasm.sealPreview(key, picture && unb64(picture.encoded), unhex(s.nonce));
+      same(`${at} slot ${s.slot}, sealed SHA-256`, hex(sha256(sealed)), s.sealed_sha256);
+      // One that the independent implementation sealed opens here.
+      const other = await sealPreview(key, unhex(s.nonce), picture ? unb64(picture.cleaned) : new Uint8Array(0));
+      const opened = wasm.openPreview(key, other);
+      same(`${at} slot ${s.slot}, opened`, opened && b64url(opened.bytes), picture?.cleaned);
+      same(`${at} slot ${s.slot}, what it is`, opened && `${opened.kind} ${opened.width} ${opened.height}`, picture && `${picture.type} ${picture.width} ${picture.height}`);
+      opened?.free();
+      same(`${at} slot ${s.slot}, in another`, code(() => wasm.openPreview(keys.previewKey((s.slot + 1) % 1024), other)), 'decrypt');
+      same(`${at} slot ${s.slot}, cut short`, code(() => wasm.openPreview(key, other.subarray(1))), 'invalid-length');
+    }
+    const key = keys.previewKey(0);
+    for (const r of previews.refused.pictures) {
+      const sealed = await sealPreview(key, new Uint8Array(12), unb64(r.picture));
+      same(`${at} refused: ${r.what}`, code(() => wasm.openPreview(key, sealed)), 'invalid-preview');
+    }
+    same(`${at} a GIF is not sealed`, code(() => wasm.sealPreview(key, Buffer.from('GIF89a'), new Uint8Array(12))), 'invalid-preview');
+    for (const r of previews.refused.encoded) same(`${at} not sealed: ${r.what}`, code(() => wasm.sealPreview(key, unb64(r.encoded), new Uint8Array(12))), 'invalid-preview');
+    same(`${at} a slot no transfer has`, code(() => keys.previewKey(1024)), 'invalid-length');
+    keys.free();
+  }
+  for (const m of previews.manifests) {
+    const t = vectors.transfers[m.transfer];
+    const keys = new wasm.TransferKeys(unhex(t.id), unhex(t.secret), t.password ?? undefined);
+    same(`wasm / previews / ${m.what} / open manifest`, keys.openManifest(unhex(m.sealed)), m.json);
+    same(`wasm / previews / ${m.what} / seal manifest`, hex(keys.sealManifest(m.json, unhex(m.nonce))), m.sealed);
+    for (const r of previews.refused.manifests) same(`wasm / previews / refused: ${r.what}`, code(() => keys.sealManifest(r.json, unhex(m.nonce))), 'invalid-manifest');
+    keys.free();
+  }
+  for (const row of previews.rows.slots) same(`wasm / previews / slots for ${row.marked}`, wasm.previewSlots(row.marked), row.slots);
+  for (const row of previews.rows.most) same(`wasm / previews / most in ${row.stored} bytes`, wasm.mostPreviews(row.stored), row.most);
 
   for (const a of accounts.accounts) {
     const at = `wasm / account "${a.name}" /`;

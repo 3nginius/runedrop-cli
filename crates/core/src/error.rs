@@ -19,6 +19,9 @@ pub enum Error {
     Decrypt,
     /// The manifest decrypted but breaks a rule. The message says which.
     InvalidManifest(&'static str),
+    /// A preview is not one still WebP or JPEG picture of at most 512 pixels a side, or is too
+    /// large to be sealed as one.
+    InvalidPreview,
     /// The text is not a recovery code: wrong length, a character outside the alphabet, or
     /// non-zero spare bits.
     InvalidRecoveryCode,
@@ -42,6 +45,7 @@ impl Error {
             Error::TooLarge => "too-large",
             Error::Decrypt => "decrypt",
             Error::InvalidManifest(_) => "invalid-manifest",
+            Error::InvalidPreview => "invalid-preview",
             Error::InvalidRecoveryCode => "invalid-recovery-code",
             Error::InvalidApiKey => "invalid-api-key",
             Error::InvalidPublicKey => "invalid-public-key",
@@ -64,6 +68,7 @@ impl fmt::Display for Error {
                 f.write_str("could not decrypt: wrong key or password, or the data was changed")
             }
             Error::InvalidManifest(why) => write!(f, "invalid manifest: {why}"),
+            Error::InvalidPreview => f.write_str("not a picture a preview may be"),
             Error::InvalidRecoveryCode => f.write_str("not a valid recovery code"),
             Error::InvalidApiKey => f.write_str("not a valid API key"),
             Error::InvalidPublicKey => {

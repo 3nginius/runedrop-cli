@@ -2,7 +2,8 @@
 //!
 //! The files in `tests/vectors/` pin every value the protocol produces for fixed inputs:
 //! `v1.json` for transfers, `v1-apart.json` for transfers whose files are sealed apart,
-//! `v1-account.json` for accounts and `v1-api-key.json` for API keys.
+//! `v1-previews.json` for previews, `v1-account.json` for accounts and `v1-api-key.json` for API
+//! keys.
 //! These tests recompute the values and compare. The protocol spec (PROTOCOL.md) describes the
 //! files under "Test vectors", in enough detail to reproduce them with an independent
 //! implementation.
@@ -19,7 +20,7 @@ use runedrop_core::link::{LinkSecret, TransferId};
 use runedrop_core::manifest::{FileEntry, Manifest};
 use runedrop_core::stream::{self, ChunkCipher};
 use runedrop_core::transfer::{self, TransferKeys};
-use runedrop_core::{PROTOCOL_VERSION, encoding, kdf, list};
+use runedrop_core::{PROTOCOL_VERSION, encoding, kdf, list, preview};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -160,6 +161,8 @@ fn compute() -> Value {
                 sha256: encoding::encode(&Sha256::digest(pattern(5))),
                 modified: Some(1_765_350_000_000),
                 key: None,
+                preview: false,
+                preview_key: None,
             },
             FileEntry {
                 name: "photos/été 2026/海.jpg".into(),
@@ -168,6 +171,8 @@ fn compute() -> Value {
                 sha256: encoding::encode(&Sha256::digest(pattern(33))),
                 modified: None,
                 key: None,
+                preview: false,
+                preview_key: None,
             },
         ]);
         let nonce: [u8; 12] = sequence(0xA0 + n as u8);
@@ -324,6 +329,8 @@ fn compute_apart() -> Value {
                     sha256: encoding::encode(&Sha256::digest(bytes)),
                     modified: None,
                     key: None,
+                    preview: false,
+                    preview_key: None,
                 })
                 .collect(),
         );
@@ -522,6 +529,311 @@ const ACCOUNT_CASES: &[AccountCase] = &[
         password: None,
     },
 ];
+
+/// Pictures as browsers' encoders write them, base64url: 24 by 16 pixels, black with an orange
+/// rectangle.
+const PICTURES: &[(&str, &str)] = &[
+    (
+        "WebP as Chromium writes it, with a colour profile",
+        "\
+        UklGRloCAABXRUJQVlA4WAoAAAAgAAAAFwAADwAASUNDUMgBAAAAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AAB\
+        AAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAA\
+        AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFla\
+        AAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAA\
+        AChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1\
+        AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBh\
+        cmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAc\
+        AEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADZWUDggbAAAAFAEAJ0BKhgAEAACwEwlsAJ0vAZQJwB4gOYA\
+        0P_o_9KS9kAGQg4IZdmTXgAA_vtsKH-mBj7ht8xVbesZIqCiYzBcFu3PEIxbqdZ6Wzx_ZlWSwoD-FbMRLaWRZNvy\
+        PEETpAl6mAcjfNQzUvAAAA",
+    ),
+    (
+        "WebP as libwebp writes it, the picture alone",
+        "\
+        UklGRpAAAABXRUJQVlA4IIQAAADQBACdASoYABAAAgA2JbACdLwGUCcAeID-AXH_zgHAAeVV-wHwAAyEHBD5Ve8Q\
+        KAD-_ocp_iD-5Tf9AEXubFtX6EYf_PnZfF1x-7WcO9LfRFfwmLxqqhpuDCihQUSQ0EKviOkf_-32_-l1p7JPXunG\
+        xcHLummbd3wNDr0jNK5WWJ1vAAA",
+    ),
+    (
+        "JPEG as Firefox writes it",
+        "\
+        _9j_4AAQSkZJRgABAQAAAQABAAD_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERX\
+        RTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2Nj\
+        Y2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P_wAARCAAQABgDASIAAhEBAxEB_8QAHwAAAQUBAQEBAQEAAAAAAAAA\
+        AAECAwQFBgcICQoL_8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAk\
+        M2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKT\
+        lJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4-Tl5ufo6erx8vP09fb3-Pn6_8QA\
+        HwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL_8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdh\
+        cRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hp\
+        anN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk\
+        5ebn6Onq8vP09fb3-Pn6_9oADAMBAAIRAxEAPwDkNJ0v-0vN_feV5eP4c5zn39q0P-EX_wCnz_yF_wDXrP0nVP7N\
+        839z5vmY_ixjGfb3rQ_4Sj_pz_8AIv8A9auKr9Z53ybfI66X1fkXPv8AMz9W0v8As3yv33m-Zn-HGMY9_eijVtU_\
+        tLyv3PleXn-LOc49vaiumlz8i59zCryc75Nj_9k",
+    ),
+];
+
+/// What encoders write and no preview is made of, base64url: the same picture with transparency,
+/// which holds a lossless `ALPH` chunk, and as lossless WebP. Whoever makes a preview draws on
+/// white and encodes lossy, so that neither comes out.
+const UNMADE: &[(&str, &str)] = &[
+    (
+        "a WebP with transparency, as Chromium writes it",
+        "\
+        UklGRn4CAABXRUJQVlA4WAoAAAAwAAAAFwAADwAASUNDUMgBAAAAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AAB\
+        AAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAA\
+        AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFla\
+        AAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAA\
+        AChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1\
+        AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBh\
+        cmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAc\
+        AEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADZBTFBIGwAAAAEPMP8REYJM2qYO5t_lHOwrkxDR_wlAdzmh\
+        AQBWUDggbAAAADAFAJ0BKhgAEAA-0TiwUygiJaOYAQAaCWwAnS8BlAnAHiA5gDQ_-j_0sn9VfhVBKuAAANpk2X4Y\
+        HXYx45y4aCKXRt4Z3K9Q_AQ9WBH194bMrk3RUhBP9rf5Kr7dobeQzKFouBQyIbfnETgAAA",
+    ),
+    (
+        "a lossless WebP, as libwebp writes it",
+        "UklGRi4AAABXRUJQVlA4TCEAAAAvF8ADAA8wjPMf8x8cFDUgADn6d9LMz0SI6P8EYE59wgwA",
+    ),
+];
+
+/// Known answers for previews: the keys, what a picture is left as before it is sealed, sealed
+/// previews, the manifests that name them, and pictures a reader must refuse.
+fn compute_previews() -> Value {
+    let pictures: Vec<Vec<u8>> = PICTURES
+        .iter()
+        .map(|(_, text)| encoding::decode(text).unwrap())
+        .collect();
+    let described: Vec<Value> = PICTURES
+        .iter()
+        .zip(&pictures)
+        .map(|((what, text), bytes)| {
+            let cleaned = preview::clean(bytes).unwrap();
+            let picture = preview::inspect(&cleaned).unwrap();
+            json!({
+                "what": what, "encoded": text, "cleaned": encoding::encode(&cleaned),
+                "type": picture.kind.media_type(),
+                "width": picture.width, "height": picture.height,
+            })
+        })
+        .collect();
+
+    let mut transfers = Vec::new();
+    for (n, case) in CASES.iter().enumerate() {
+        let (id_bytes, secret_bytes) = inputs(n);
+        let id = TransferId::from_bytes(id_bytes);
+        let k = keys(case, &id, &LinkSecret::from_bytes(secret_bytes));
+        let sealed: Vec<Value> = [
+            (0u32, Some(n)),
+            (1, None),
+            (256, Some((n + 1) % 3)),
+            (1023, Some(2)),
+        ]
+        .iter()
+        .map(|&(slot, picture)| {
+            let key = k.previews().slot(slot);
+            let nonce: [u8; 12] = sequence((0x40 + n as u8).wrapping_add(slot as u8));
+            let bytes = picture.map(|picture| pictures[picture].as_slice());
+            let sealed = preview::seal(&key, bytes, nonce).unwrap();
+            assert_eq!(sealed.len(), preview::SEALED_LEN);
+            assert_eq!(
+                preview::open(&key, &sealed)
+                    .unwrap()
+                    .map(|opened| opened.bytes),
+                bytes.map(|bytes| preview::clean(bytes).unwrap())
+            );
+            json!({
+                "slot": slot, "preview_key": hex(&*key), "picture": picture,
+                "nonce": hex(&nonce),
+                "sealed_length": sealed.len(),
+                "sealed_sha256": hex(&Sha256::digest(&sealed)),
+            })
+        })
+        .collect();
+        transfers.push(json!({
+            "transfer": n, "previews_key": hex(k.previews().as_bytes()), "sealed": sealed,
+        }));
+    }
+
+    let entry = |name: &str, len: usize| FileEntry {
+        name: name.into(),
+        size: len as u64,
+        media_type: String::new(),
+        sha256: encoding::encode(&Sha256::digest(pattern(len))),
+        modified: None,
+        key: None,
+        preview: false,
+        preview_key: None,
+    };
+    let marked = |name: &str, len: usize| FileEntry {
+        preview: true,
+        ..entry(name, len)
+    };
+    let text = |start: u8| Some(encoding::encode(&sequence::<32>(start)));
+    let marks = vec![marked("a.jpg", 5), entry("b.txt", 33), marked("c.mp4", 0)];
+    let mut one = Manifest::new(vec![entry("a.jpg", 5)]);
+    one.key = text(7);
+    one.files[0].preview_key = text(9);
+    let mut several = Manifest::new(vec![entry("a.jpg", 5), entry("b.txt", 33)]);
+    several.files[0].key = text(1);
+    several.files[0].preview_key = text(2);
+    several.files[1].key = text(3);
+    let (id_bytes, secret_bytes) = inputs(1);
+    let k = keys(
+        &CASES[1],
+        &TransferId::from_bytes(id_bytes),
+        &LinkSecret::from_bytes(secret_bytes),
+    );
+    let manifests: Vec<Value> = [
+        ("a transfer that marks two files", Manifest::new(marks.clone())),
+        ("the same, sealed apart", Manifest::apart(marks.clone())),
+        ("a share link of one file", one.clone()),
+        ("a share link of two files, one with a preview", several.clone()),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(n, (what, manifest))| {
+        let nonce: [u8; 12] = sequence(0xC0 + n as u8);
+        let sealed = k.seal_manifest(manifest, nonce).unwrap();
+        assert_eq!(&k.open_manifest(&sealed).unwrap(), manifest);
+        json!({
+            "what": what, "transfer": 1, "nonce": hex(&nonce), "json": manifest.to_json(),
+            "slots": (0..manifest.files.len()).map(|at| manifest.preview_slot(at)).collect::<Vec<_>>(),
+            "sealed": hex(&sealed),
+        })
+    })
+    .collect();
+
+    // Manifests a reader refuses.
+    let mut keyed_and_marked = several.clone();
+    keyed_and_marked.files[1].preview = true;
+    let mut beside_and_marked = one.clone();
+    beside_and_marked.files[0].preview = true;
+    let mut without_a_key = Manifest::new(vec![entry("a.jpg", 5)]);
+    without_a_key.files[0].preview_key = text(9);
+    let mut short_key = one;
+    short_key.files[0].preview_key = Some(encoding::encode(&[9; 31]));
+    let refused_manifests: Vec<Value> = [
+        ("a mark on a file that carries a key", keyed_and_marked),
+        ("a mark beside a key", beside_and_marked),
+        ("a preview key in a transfer", without_a_key),
+        ("a preview key of 31 bytes", short_key),
+    ]
+    .iter()
+    .map(|(what, manifest)| {
+        assert!(manifest.validate().is_err(), "{what}");
+        json!({ "what": what, "json": manifest.to_json() })
+    })
+    .collect();
+
+    // Pictures a reader refuses: what the encoders wrote where it carries more than the picture,
+    // and good pictures that were changed.
+    let webp = preview::clean(&pictures[0]).unwrap();
+    let jpeg = preview::clean(&pictures[2]).unwrap();
+    let changed = |bytes: &[u8], at: usize, value: u8| {
+        let mut bytes = bytes.to_vec();
+        bytes[at] = value;
+        bytes
+    };
+    // The two bytes of the height in the frame header, which follows FF C0, its length and the depth.
+    let frame = jpeg.windows(2).position(|two| two == [0xFF, 0xC0]).unwrap();
+    // The picture with transparency as it would be without its colour profile: a header, the
+    // transparency and the picture. The profile is the chunk after the header, 0x1D0 bytes of it.
+    let unmade: Vec<Vec<u8>> = UNMADE
+        .iter()
+        .map(|(_, text)| encoding::decode(text).unwrap())
+        .collect();
+    let bare_alpha = {
+        let with = &unmade[0];
+        assert_eq!(&with[30..34], b"ICCP");
+        let mut bare = [&with[..30], &with[30 + 0x1D0..]].concat();
+        bare[20] = 0x10;
+        let length = (bare.len() - 8) as u32;
+        bare[4..8].copy_from_slice(&length.to_le_bytes());
+        bare
+    };
+    let refused: Vec<Value> = [
+        ("a WebP with a colour profile", pictures[0].clone()),
+        (
+            "a WebP with transparency and a colour profile",
+            unmade[0].clone(),
+        ),
+        ("a WebP with transparency", bare_alpha),
+        ("a lossless WebP", unmade[1].clone()),
+        (
+            "a WebP with a byte after its end",
+            [&webp[..], &[0]].concat(),
+        ),
+        ("a WebP cut short", webp[..webp.len() - 2].to_vec()),
+        ("a WebP 536 pixels wide", changed(&webp, 27, 2)),
+        (
+            "a JPEG with a byte after its end",
+            [&jpeg[..], &[0]].concat(),
+        ),
+        ("a JPEG without its end", jpeg[..jpeg.len() - 2].to_vec()),
+        ("a JPEG 528 pixels high", changed(&jpeg, frame + 5, 2)),
+        (
+            "a JPEG with a comment",
+            [&jpeg[..2], &[0xFF, 0xFE, 0, 3, 65], &jpeg[2..]].concat(),
+        ),
+        ("a GIF", b"GIF89a\x01\0\x01\0\0\0\0;".to_vec()),
+        ("a PNG", b"\x89PNG\r\n\x1a\n".to_vec()),
+        (
+            "an SVG",
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec(),
+        ),
+    ]
+    .iter()
+    .map(|(what, bytes)| {
+        assert!(preview::inspect(bytes).is_err(), "{what}");
+        json!({ "what": what, "picture": encoding::encode(bytes) })
+    })
+    .collect();
+
+    let slots: Vec<Value> = [1u32, 2, 3, 5, 33, 1000]
+        .iter()
+        .map(|&marked| json!({ "marked": marked, "slots": preview::slots_for(marked) }))
+        .collect();
+    let most: Vec<Value> = [
+        16u64,
+        16384,
+        49152,
+        1 << 20,
+        (1 << 24) - 1,
+        1 << 24,
+        1 << 36,
+    ]
+    .iter()
+    .map(|&stored| json!({ "stored": stored, "most": preview::most_slots(stored) }))
+    .collect();
+    // What an encoder wrote that is not made into a preview: nothing is kept of it.
+    let refused_encoded: Vec<Value> = UNMADE
+        .iter()
+        .zip(&unmade)
+        .map(|((what, text), bytes)| {
+            assert_eq!(
+                preview::clean(bytes),
+                Err(runedrop_core::Error::InvalidPreview)
+            );
+            json!({ "what": what, "encoded": text })
+        })
+        .collect();
+    json!({
+        "protocol": PROTOCOL_VERSION,
+        "note": "Known answers for previews. The transfers are those of v1.json. Hex; pictures in base64url.",
+        "pictures": described, "transfers": transfers, "manifests": manifests,
+        "rows": { "slots": slots, "most": most },
+        "refused": { "pictures": refused, "encoded": refused_encoded, "manifests": refused_manifests },
+    })
+}
+
+#[test]
+fn protocol_v1_previews_known_answers() {
+    pinned(
+        "v1-previews.json",
+        &compute_previews(),
+        "Previews made before this change would no longer open.",
+    );
+}
 
 fn compute_accounts() -> Value {
     let mut accounts = Vec::new();

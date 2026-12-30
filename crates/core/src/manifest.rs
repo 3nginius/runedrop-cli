@@ -68,6 +68,15 @@ pub struct FileEntry {
     /// "Sharing files" in the protocol spec (PROTOCOL.md).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// The sender meant to make a preview of this file: its slot is the number of marked files
+    /// before it ([`Manifest::preview_slot`]). Only in the manifest of a transfer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preview: bool,
+    /// Key of this file's preview, base64url. Only in the manifest of a share link that shows
+    /// previews, on files whose content key is there too. See "Previews" in the protocol spec
+    /// (PROTOCOL.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_key: Option<String>,
 }
 
 impl Manifest {
@@ -104,6 +113,13 @@ impl Manifest {
             ));
         }
         Ok(())
+    }
+
+    /// The slot of the preview of the file at `position`, for one that is marked to have one.
+    pub fn preview_slot(&self, position: usize) -> Option<u32> {
+        self.files.get(position).filter(|file| file.preview)?;
+        let before = self.files[..position].iter().filter(|file| file.preview);
+        Some(before.count() as u32)
     }
 
     /// Total plaintext size in bytes. Call [`Manifest::validate`] first, which rules out
@@ -160,6 +176,22 @@ impl Manifest {
         for key in keys {
             if encoding::decode_array::<32>(key).is_err() {
                 return Err(bad("a content key is not 32 bytes of base64url"));
+            }
+        }
+        // A transfer marks the files that have a slot. A share link carries keys instead, each to
+        // the preview of a file whose content the link opens anyway.
+        let opens = keyed != 0 || self.key.is_some();
+        for file in &self.files {
+            if file.preview && opens {
+                return Err(bad("only the files of a transfer are marked for a preview"));
+            }
+            if let Some(key) = &file.preview_key {
+                if !opens {
+                    return Err(bad("a preview key stands without the file's own"));
+                }
+                if encoding::decode_array::<32>(key).is_err() {
+                    return Err(bad("a preview key is not 32 bytes of base64url"));
+                }
             }
         }
         let mut total: u64 = 0;
@@ -283,6 +315,8 @@ mod tests {
             sha256: EMPTY_SHA256.into(),
             modified: None,
             key: None,
+            preview: false,
+            preview_key: None,
         }
     }
 
@@ -338,6 +372,62 @@ mod tests {
             bad.files[1].key = Some(wrong);
             assert!(bad.validate().is_err());
         }
+    }
+
+    #[test]
+    fn a_transfer_marks_files_and_a_share_carries_preview_keys() {
+        let marked = |name: &str| FileEntry {
+            preview: true,
+            ..file(name, 5)
+        };
+        let key = |byte: u8| Some(crate::encoding::encode(&[byte; 32]));
+        let files = vec![marked("a.jpg"), file("b.txt", 5), marked("c.mp4")];
+        for manifest in [Manifest::new(files.clone()), Manifest::apart(files.clone())] {
+            let sealed = manifest.seal(&KEY, &id(), NONCE).unwrap();
+            let opened = Manifest::open(&KEY, &id(), &sealed).unwrap();
+            assert_eq!(opened, manifest);
+            assert_eq!(
+                [0, 1, 2, 3].map(|position| opened.preview_slot(position)),
+                [Some(0), None, Some(1), None]
+            );
+        }
+        // A file without one says nothing about it, as before there were any.
+        let json = Manifest::new(files.clone()).to_json();
+        assert_eq!(json.matches("preview").count(), 2);
+        assert!(
+            !Manifest::new(vec![file("b.txt", 5)])
+                .to_json()
+                .contains("preview")
+        );
+
+        // A share of one file: the content key beside the list, the preview key on the file.
+        let mut one = Manifest::new(vec![file("a.jpg", 5)]);
+        one.files[0].preview_key = key(1);
+        assert!(one.validate().is_err());
+        one.key = key(2);
+        assert_eq!(one.validate(), Ok(()));
+        one.files[0].preview = true;
+        assert!(one.validate().is_err());
+
+        // A share of several, one of which has none.
+        let mut several = Manifest::new(vec![file("a.jpg", 5), file("b.txt", 5)]);
+        several.files.iter_mut().for_each(|file| file.key = key(3));
+        several.files[0].preview_key = key(4);
+        assert_eq!(several.validate(), Ok(()));
+        for wrong in [crate::encoding::encode(&[7; 31]), "?".into(), String::new()] {
+            let mut bad = several.clone();
+            bad.files[1].preview_key = Some(wrong);
+            assert!(bad.validate().is_err());
+        }
+        several.files[1].preview = true;
+        assert!(several.validate().is_err());
+
+        // A transfer carries no preview key, in either version.
+        let mut both = Manifest::apart(files);
+        both.files[0].preview_key = key(5);
+        assert!(both.validate().is_err());
+        both.v = MANIFEST_VERSION;
+        assert!(both.validate().is_err());
     }
 
     #[test]
@@ -539,6 +629,72 @@ mod tests {
         // The version is inside what is sealed: changing it means sealing anew, with the key.
         let sealed = apart.seal(&KEY, &id(), NONCE).unwrap();
         assert!(Manifest::open(&KEY, &id(), &sealed).unwrap().is_apart());
+    }
+
+    /// The list of a share link as the site builds it: what each file's own list says of it,
+    /// under the name the link gives it, with the file's content key and, where the link shows
+    /// previews, its preview key. Every name has `name_bytes` bytes, and the sizes, types and
+    /// times are as long as they come.
+    fn shared(count: usize, name_bytes: usize, previews: bool) -> Manifest {
+        // A name of so many bytes that no other file has; past the longest a name of its own can
+        // be, a path with folders.
+        let path = |n: usize, bytes: usize| -> String {
+            let filler: String = (0..bytes - 9)
+                .map(|at| if at % 200 == 199 { '/' } else { 'n' })
+                .collect();
+            format!("{n:04}{filler}.jpeg")
+        };
+        let key = |n: usize| Some(crate::encoding::encode(&[n as u8; 32]));
+        let files = (0..count)
+            .map(|n| FileEntry {
+                name: path(n, name_bytes),
+                // Together as much as one link holds: twelve digits each would be more.
+                size: MAX_PLAINTEXT_BYTES / count as u64,
+                media_type: "video/x-matroska".into(),
+                sha256: EMPTY_SHA256.into(),
+                modified: Some(1_765_350_000_000),
+                key: key(n),
+                preview: false,
+                preview_key: if previews { key(n + 1) } else { None },
+            })
+            .collect();
+        Manifest::new(files)
+    }
+
+    /// A link of as many files as a link holds, each with the longest name a file can have, its
+    /// key and a preview key, fits what a sealed list may be. A preview key takes 60 bytes of a
+    /// file's entry, and a thousand of them fit up to names of 277 bytes: more than a file's own
+    /// name can be, so only paths with folders reach it. A list that is too long with the keys
+    /// is made without them (`makeShare`), and then fits as it did before there were previews,
+    /// up to 337 bytes a name.
+    #[test]
+    fn a_share_of_a_thousand_files_with_the_longest_names_and_preview_keys_fits() {
+        let sealed = |manifest: &Manifest| manifest.seal(&KEY, &id(), NONCE);
+        let too_long = |manifest: &Manifest| {
+            sealed(manifest).err() == Some(Error::InvalidManifest("the file list is too long"))
+        };
+        let longest = shared(MAX_FILES, MAX_SEGMENT_BYTES, true);
+        assert!(longest.files.iter().all(|file| file.name.len() == 255));
+        let fits = sealed(&longest).unwrap();
+        assert_eq!(fits.len(), 502_300);
+        assert!(fits.len() <= MAX_SEALED_BYTES);
+        assert_eq!(Manifest::open(&KEY, &id(), &fits).unwrap(), longest);
+
+        // What the keys of the previews cost: sixty bytes a file.
+        let with = shared(MAX_FILES, MAX_SEGMENT_BYTES, true).to_json().len();
+        let without = shared(MAX_FILES, MAX_SEGMENT_BYTES, false).to_json().len();
+        assert_eq!(with - without, 60 * MAX_FILES);
+
+        // Where it ends, with them and without.
+        assert!(sealed(&shared(MAX_FILES, 277, true)).is_ok());
+        assert!(too_long(&shared(MAX_FILES, 278, true)));
+        assert!(sealed(&shared(MAX_FILES, 278, false)).is_ok());
+        assert!(sealed(&shared(MAX_FILES, 337, false)).is_ok());
+        assert!(too_long(&shared(MAX_FILES, 338, false)));
+        // The longest paths never fitted a list of a thousand, with previews or without.
+        assert!(too_long(&shared(MAX_FILES, MAX_PATH_BYTES, false)));
+        // Half as many files have room for much longer ones.
+        assert!(sealed(&shared(500, 700, true)).is_ok());
     }
 
     #[test]

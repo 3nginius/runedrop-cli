@@ -397,6 +397,8 @@ fn manifest(sources: &[Source], names: &[String], fingerprints: &[[u8; 32]]) -> 
                 sha256: encoding::encode(fingerprint),
                 modified: source.modified,
                 key: None,
+                preview: false,
+                preview_key: None,
             })
             .collect(),
     )

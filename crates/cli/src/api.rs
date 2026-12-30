@@ -109,6 +109,9 @@ pub fn explain(code: &str) -> String {
         "locked" => "Too many wrong passwords for this link.",
         "rate-limited" => "Too many requests for now.",
         "allowance-used" => "This account's allowance for the hour is used up.",
+        "in-demand" => {
+            "That download is very popular right now, and RuneDrop is making room for it. Try again in a while."
+        }
         "too-soon" => "Too soon after the last time.",
         "full" | "unavailable" => "RuneDrop is busy. Try again in a while.",
         "exists" => "That was made already.",

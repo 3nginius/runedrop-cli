@@ -1525,6 +1525,8 @@ mod tests {
             sha256: encoding::encode(&Sha256::digest(content)),
             modified: None,
             key: None,
+            preview: false,
+            preview_key: None,
         }
     }
 

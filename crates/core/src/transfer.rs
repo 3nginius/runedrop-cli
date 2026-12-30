@@ -16,6 +16,9 @@
 //!                                         meta key       = KDF(S ‖ P, "meta+password")
 //! ```
 //!
+//! The previews key ([`crate::preview`]) is made in the same two ways, under the labels "previews"
+//! and "previews+password".
+//!
 //! The server stores only [`verifier`]s of the auth token and the password proof. It answers
 //! nothing about a transfer until the auth token matches, and hands out neither the sealed
 //! manifest nor a download address until the password proof matches as well. The Argon2id salt
@@ -30,6 +33,7 @@ use crate::Error;
 use crate::kdf::{self, KEY_LEN, PASSWORD_SALT_LEN};
 use crate::link::{LinkSecret, TransferId};
 use crate::manifest::Manifest;
+use crate::preview::PreviewKeys;
 use crate::sealed::NONCE_LEN;
 use crate::stream::ChunkCipher;
 
@@ -44,6 +48,7 @@ pub struct TransferKeys {
     auth: Zeroizing<[u8; KEY_LEN]>,
     content: Zeroizing<[u8; KEY_LEN]>,
     meta: Zeroizing<[u8; KEY_LEN]>,
+    previews: PreviewKeys,
     password_proof: Option<Zeroizing<[u8; KEY_LEN]>>,
 }
 
@@ -66,6 +71,7 @@ impl TransferKeys {
                 auth,
                 content: kdf::derive(s, "content", id),
                 meta: kdf::derive(s, "meta", id),
+                previews: PreviewKeys::new(kdf::derive(s, "previews", id), *id),
                 password_proof: None,
             });
         };
@@ -85,6 +91,7 @@ impl TransferKeys {
             auth,
             content: kdf::derive(&*ikm, "content+password", id),
             meta: kdf::derive(&*ikm, "meta+password", id),
+            previews: PreviewKeys::new(kdf::derive(&*ikm, "previews+password", id), *id),
             password_proof: Some(kdf::derive(&*ikm, "password-proof", id)),
         })
     }
@@ -113,6 +120,11 @@ impl TransferKeys {
     /// Raw AES-256-GCM key for the manifest. Exposed for test vectors only.
     pub fn meta_key(&self) -> &[u8; KEY_LEN] {
         &self.meta
+    }
+
+    /// The keys of this transfer's previews, one for each slot.
+    pub fn previews(&self) -> &PreviewKeys {
+        &self.previews
     }
 
     /// A [`ChunkCipher`] for this transfer's content.
@@ -224,6 +236,8 @@ mod tests {
             sha256: "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU".into(),
             modified: None,
             key: None,
+            preview: false,
+            preview_key: None,
         };
         let manifest = Manifest::new(vec![file]);
         let sender = TransferKeys::derive(&id(), &secret(), Some(b"right")).unwrap();

@@ -14,7 +14,7 @@ use crate::kdf::{KEY_LEN, PASSWORD_SALT_LEN};
 use crate::link::{ID_LEN, LinkSecret, SECRET_LEN, TransferId};
 use crate::manifest::Manifest;
 use crate::sealed::NONCE_LEN;
-use crate::{Error, list, stream, transfer};
+use crate::{Error, list, preview, stream, transfer};
 
 fn fail(error: Error) -> JsError {
     JsError::new(error.code())
@@ -165,6 +165,18 @@ impl TransferKeys {
             .map_err(fail)
     }
 
+    /// The key of the preview in `slot`, 32 bytes: what `sealPreview` and `openPreview` take, and
+    /// what a share link carries for a file of My files (its slot 0). Fails with `invalid-length`
+    /// for a slot no transfer has (1024 or more, or not a whole number).
+    #[wasm_bindgen(js_name = previewKey)]
+    pub fn preview_key(&self, slot: f64) -> Result<Vec<u8>, JsError> {
+        let slot = whole(slot)?;
+        if slot >= u64::from(preview::MAX_SLOTS) {
+            return Err(fail(Error::InvalidLength));
+        }
+        Ok(self.0.previews().slot(slot as u32).to_vec())
+    }
+
     /// Seals one chunk in WebAssembly. The site uses WebCrypto for speed; this is the reference
     /// implementation, used in tests and as a fallback.
     #[wasm_bindgen(js_name = sealChunk)]
@@ -182,6 +194,76 @@ impl TransferKeys {
             .chunk_cipher()
             .open(whole(index)?, last, sealed)
             .map_err(fail)
+    }
+}
+
+/// Seals a picture as a preview: 16 384 bytes, whatever the picture. No picture (undefined) seals an
+/// empty preview. What an encoder adds besides the picture is taken out first. `nonce` must be 12
+/// fresh random bytes on every call. Fails with `invalid-preview` for anything but one still
+/// picture, lossy WebP or JPEG, of at most 512 pixels a side and 16 352 bytes: so also for a WebP
+/// with transparency and for a lossless one, which the page draws on white and encodes anew.
+#[wasm_bindgen(js_name = sealPreview)]
+pub fn seal_preview(
+    key: &[u8],
+    picture: Option<Box<[u8]>>,
+    nonce: &[u8],
+) -> Result<Vec<u8>, JsError> {
+    preview::seal(
+        &array::<KEY_LEN>(key)?,
+        picture.as_deref(),
+        array::<NONCE_LEN>(nonce)?,
+    )
+    .map_err(fail)
+}
+
+/// Opens a sealed preview and checks what is in it. `undefined` for an empty one.
+#[wasm_bindgen(js_name = openPreview)]
+pub fn open_preview(key: &[u8], sealed: &[u8]) -> Result<Option<Preview>, JsError> {
+    preview::open(&array::<KEY_LEN>(key)?, sealed)
+        .map(|opened| opened.map(Preview))
+        .map_err(fail)
+}
+
+/// How many files a transfer of `stored` bytes may mark for a preview.
+#[wasm_bindgen(js_name = mostPreviews)]
+pub fn most_previews(stored: f64) -> Result<u32, JsError> {
+    Ok(preview::most_slots(whole(stored)?))
+}
+
+/// How many slots a transfer has that marks `marked` files.
+#[wasm_bindgen(js_name = previewSlots)]
+pub fn preview_slots(marked: u32) -> Result<u32, JsError> {
+    if marked > preview::MAX_SLOTS {
+        return Err(fail(Error::InvalidLength));
+    }
+    Ok(preview::slots_for(marked))
+}
+
+/// A picture that a preview opened to: one the page may draw.
+#[wasm_bindgen]
+pub struct Preview(preview::Opened);
+
+#[wasm_bindgen]
+impl Preview {
+    /// `image/webp` or `image/jpeg`, by what the picture is and not by what anyone said.
+    #[wasm_bindgen(getter)]
+    pub fn kind(&self) -> String {
+        self.0.picture.kind.media_type().to_owned()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> u32 {
+        self.0.picture.width
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn height(&self) -> u32 {
+        self.0.picture.height
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes.clone()
     }
 }
 

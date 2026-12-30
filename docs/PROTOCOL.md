@@ -68,6 +68,9 @@ The password is UTF-8 after Unicode normalisation to NFKC. An empty password is 
 The auth token never depends on the password, so a recipient can ask the server about a transfer
 before knowing whether it has one.
 
+A transfer with previews has one more key, made in the same two ways, from which each preview gets its
+own ("Previews", below).
+
 ## What the server stores and checks
 
 ```
@@ -202,9 +205,12 @@ refuses the transfer if any rule is broken:
 - no empty segment, no `.` or `..`, no `\` or `:`, no control characters, no bidirectional
   override characters;
 - no two names equal when compared without case;
-- media types are printable ASCII; fingerprints decode to 32 bytes.
+- media types are printable ASCII; fingerprints decode to 32 bytes;
+- `preview` stands on no file where a content key is in the manifest, and `preview_key` only where
+  the file's is, and decodes to 32 bytes ("Previews", below).
 
-Unknown JSON fields are ignored.
+Unknown JSON fields are ignored. That is what lets a reader from before there were previews open a
+link that has them.
 
 **Version 2** is the manifest of a transfer whose files are sealed apart ("Files sealed apart", above),
 and is the same in everything else:
@@ -437,15 +443,18 @@ without the note asks the server nothing about accounts, and the page that downl
 asks. Logging out removes the note, and so does finding that it no longer holds.
 
 What those two pages offer (an account to a visitor, a plan to an account without one) they
-read from a second note, which the account page and My files write when they learn the plan,
-for any account, and logging out removes: `localStorage["runedrop.member"]`, one of `paid`,
+read from a second note, which the account page writes when it learns the plan, for any
+account, and logging out removes: `localStorage["runedrop.member"]`, one of `paid`,
 `free` or `member`. It names no account and is never sent.
 
 When the owner puts off what My files suggests to keep it safer (an authenticator app, to an
 account that signs in with Google; codes at sign-in, to another account with a password), a
 third note keeps it from being suggested again in that browser:
 `localStorage["runedrop.not-now"]`, the account's id and the names of what was put off,
-`sign-in-code` or `authenticator`. Logging out removes it, and it is never sent.
+`sign-in-code` or `authenticator`. It is with the Drive's own host, which logging out on the site
+does not reach: the Drive removes it when it finds that nobody is signed in any more, or somebody
+else, within a minute if it is open, locked or not, and otherwise when it is next opened. It is
+never sent.
 
 A tab that leaves for Google so that its owner signs in again before setting up an authenticator
 app notes which part of the account page to open on the way back:
@@ -583,8 +592,9 @@ arrives from outside. A sent transfer is dropped from the vault once it has expi
 the server's clock.
 
 **Transfers that last while they are downloaded.** For one with `"idle": true`, `expires` is
-only the end it had when it was made: each download moves it to ten days later, and only the
-server sees downloads. A page that lists the account's links asks the server where the ends are
+only the end it had when it was made: each download moves it, to ten days later or, where the
+bot guard is on, to what the download gave it (the answer to `unlock`), and only the server sees
+downloads. A page that lists the account's links asks the server where the ends are
 now (`POST /api/transfers/ends`, with each owner token and without the session), shows those,
 and drops an item only once the server no longer lists its transfer. Without an answer nothing
 is dropped, and the page says how such a link ends instead of when.
@@ -654,17 +664,24 @@ last had it in use, and nowhere else. It stays there no longer than it is used:
 - following a link from one page of the site to another hands it on, so that a file sent after
   logging in can be remembered: the page being left marks the key with the time, and the next
   page takes it up. Every page of the site does. A key not taken up within a minute is of no
-  further use, so a tab that went somewhere else after all does not keep it;
+  further use, so a tab that went somewhere else after all does not keep it. The Drive is on a
+  host of its own, whose pages cannot read this storage: a link there, or back, is a link
+  within the site all the same, and the key is given to the page that arrives another way
+  ("Between the two halves", below);
 - reloading the page hands it on in the same way, to the page that comes back, unless the
   account has *lock on reload* turned on (`POST /api/account/settings`). That is the owner's
   choice, off unless turned on; with it on, a reload removes the key as closing the tab does.
   The key carries the setting from page to page, and every page that asks who is signed in
   learns it afresh. A page being left often cannot tell a reload from going elsewhere: browsers
-  say nothing to it of the reload button, of an address typed in or of the tab closing. Then
-  the key is handed on *for a reload only*: the next page takes it up only if the browser says
-  (`PerformanceNavigationTiming.type`) that it was itself reloaded, and removes it otherwise.
-  So an address typed in, or a way back to the site, finds no key. A browser that reopens a
-  closed tab within that minute may count it as reloaded;
+  say nothing to it of the reload button, of an address typed in or of the tab closing. Then no
+  copy of the key stays in the tab. The key waits with the server, sealed under a key of the
+  tab's own, and the next page is given it only if the browser says
+  (`PerformanceNavigationTiming.type`) that it was itself reloaded ("The way back", below). So
+  an address typed in finds no key. A browser that reopens a closed tab within that minute may
+  count it as reloaded. Where the server keeps nothing for the tab (it refused, or could not be
+  reached), the key is handed on in the tab's storage *for a reload only*, as it was before
+  there were two hosts: the next page takes it up only if it was reloaded, and removes it
+  otherwise;
 - a page takes up only a key that the page before it handed on, or one it is given itself (by
   the password, the recovery code or the service). A key that a page finds in the tab's storage
   without having been handed it is removed unread: a browser can put back a copy of that storage
@@ -692,6 +709,245 @@ service keeps, or the one the browser keeps, opens the vault in a new tab withou
 being typed. A key the service keeps is held by the tab under the same rules, and asked for
 again when a page needs it again.) The password itself, the password key and the login proof
 never leave the worker.
+
+### Between the two halves
+
+The site has two halves, each on a host of its own: the Drive (My files) at
+`drive.runedrop.app`, and everything else at `runedrop.app`: the home page, the pages of a
+link, the account. To a browser they are two origins of one site. A page of the one cannot read
+what the other keeps in the browser, and cannot call what the other may call, except where the
+server says so. The Drive shows files that other people made; what went wrong in showing one
+would be held by that line.
+
+**The session** stays what it was: a cookie of the site's host alone, sent to `/api/account/`
+there and to no other host. No host under the site's name receives it or can use it, the
+Drive's included. The Drive's pages send their account requests to the site's host, and the
+browser sends the cookie along because both are one site; the server lets that one origin in,
+on the paths the Drive needs and on no others. A password typed on the Drive opens the vault
+of the account that is signed in and signs in nobody else, and nothing there logs anybody out.
+
+**The vault key** is held by a tab in its storage for the origin it was given on ("Where the
+vault key is while signed in", above), so it does not follow the tab across. Putting it
+anywhere both origins read (a cookie for the whole domain) would hand it to every host under
+the name. It is handed over instead, once for each crossing, by the page that is left:
+
+```
+H                 32 random bytes, made by the page for this one crossing
+handover token  = KDF(H, "handover-auth", sixteen zero bytes)     sent to the server, which keeps its verifier
+handover key    = KDF(H, "handover-key", A)
+sealed          = seal(handover key, nonce, "runedrop/v1/handover" ‖ 0x00 ‖ A ‖ vault, V)     60 bytes
+```
+
+`nonce` is 12 fresh random bytes, `A` the account and `vault` the name of its vault, 16 bytes
+each. The token is bound to nothing: the page that arrives has to show it before it knows whose
+key is coming.
+
+1. The page that is left sends the token and `sealed` to the server
+   (`POST /api/account/handover`), with the session. The server keeps them in memory, for that
+   session, for 60 seconds.
+2. It sends the tab on, to an address with `H` in the part behind `#`. Browsers send that part
+   to no server, and the pages of both halves ask for no referrer to be sent.
+3. The page that arrives takes that part out of its address before it does anything else, so
+   that nothing that runs later finds it, and neither the Back button nor a bookmark leads to
+   it. (A browser's list of visited pages may have noted the address as it arrived. That is one
+   reason why it must be worth nothing afterwards.) The page derives the token and asks for
+   what waits under it (`POST /api/account/handover/take`). The server hands it out once, to
+   the session that left it, and says whose key it is as the session has it: `A`, the address,
+   and the vault the account has now.
+4. The page derives the handover key with the `A` it was told, opens `sealed` against the `A`
+   and the vault it was told, and holds `V` for that account as if it had been typed in. Bytes
+   sealed for another account or another vault do not open.
+
+The server never has `H`, so it cannot open what it keeps, and what it keeps is gone after a
+minute, after one taking, and when the session ends. The address is worth nothing to whoever
+sees it later: what it named was handed out already, or its minute is over, and it was only
+ever for the browser whose session left it. Should the server restart in that minute, or the
+handover fail in any other way, the tab arrives without a key and the page asks for the
+password, as it does in a tab that was opened by hand.
+
+**What an address carries**, behind the `#`:
+
+```
+#~<language>.<secret>.<rest>
+```
+
+- `<language>` is the language the reader chose on the site (`de`, `zh-hans`), or empty. It
+  goes to the Drive, which has no menu of its own and takes the site's choice each time, also
+  that there is none.
+- `<secret>` is `H` as 43 characters of base64url, or empty when nothing goes along. Three
+  signs can stand in its place: `?`, `!` and `*` (below).
+- `<rest>` is where the tab is going. To the Drive it is a place there (`trash`, `files/<id>`):
+  a name of up to 32 letters, digits, `-` and `_`, and under it one more of up to 64; anything
+  else is dropped. To the site it is the path of the page, with what follows it
+  (`/account/#plans`).
+
+A tab from the Drive arrives at one page of the site, `/enter/`, which holds nothing, takes
+what the tab brought and goes on at once. It goes on only to a page of its own origin: `<rest>`
+is read by the browser's own rules for addresses, has to begin with one slash and stay on the
+origin, and its path has to be made of plain names (letters, digits, `.`, `-`, `_`) with one
+slash between them, nothing encoded. Never to `/enter/` itself, and never under `/api/`: a tab
+sent there from a page of the site would bring the session along, which a tab sent there from
+another site does not. Anything else leads to the home page. What is followed is the address
+the browser made of `<rest>`, never the text as it came.
+
+**Which clicks.** A plain click on a link to the other half takes the key along. A link opened
+in a new tab or window, by the middle button or with a key held down, takes nothing: that tab
+has no key, like any tab opened by hand. The page waits three seconds for the server to take
+the handover, and then sends the tab on without it. No copy of the key stays behind in the
+tab's storage for the half that was left: no page of the other half could take it away again,
+not when the account is logged out there and not when a reload there is to lock the vault.
+
+**The way back.** The Back and Forward buttons take a tab from one half to the other with no
+page that could hand anything over: the page that is left is not told where the tab goes, and
+cannot tell that step from the reload button, from an address typed in or from the tab
+closing. So a tab has a key of its own, and under it the vault key waits with the server:
+
+```
+T               32 random bytes, made by a page of the tab and kept in the tab's storage
+tab name      = KDF(T, "tab-auth", sixteen zero bytes)     sent to the server, which keeps its verifier
+tab key       = KDF(T, "tab-key", A)
+stays         = seal(tab key, nonce, "runedrop/v1/tab" ‖ 0x00 ‖ A ‖ vault, V)     60 bytes
+T on its way  = seal(KDF(H, "handover-tab-key", A), nonce, "runedrop/v1/handover-tab" ‖ 0x00 ‖ A ‖ vault, T)
+```
+
+`T` goes to the other half with a handover and in no other way, sealed under the handover's
+secret like the vault key (`tab_key`), and lies in the tab's storage on both halves from then
+on. It opens nothing by itself, and the server never has it. A page that holds no vault key
+sends `T` alone, sealed with sixteen zero bytes in the place of `A` and of the vault, if
+somebody is signed in as far as the page knows: the password may be typed on the half the tab
+is going to, and is to serve the tab on both. A visitor's click asks the server nothing.
+
+The page that holds `V` leaves `stays` with the server under the tab's name: with a handover,
+or by itself (`POST /api/account/handover/keep`) when it was given the key or finds that
+nothing waits. A key that was typed in is always left anew, whatever waits under the name.
+And the page says that it holds the key (`here`), with the question it asks every minute
+anyway (`POST /api/account/session`, `tab` and `sign`): at once when it takes a key up, by
+whatever way, every minute from then on, and when it wakes after its tab or its computer
+slept. No page says so that holds no key, but for one of the site that minds it for the Drive
+(below). The server keeps `stays` in memory, for that
+session, account and vault, and gives it back only
+
+- to that session, for that account and vault;
+- to a page of the half the tab was *not* last on: one shown for the Back or Forward button
+  (`back`), or one that a link brought from a page which held no key (`across`), the second
+  only while no page said that it was being left. Or to a page that was loaded again (`again`)
+  on the half the tab is on, within a minute of the page before it saying that it was being
+  left (`left`);
+- to a page of the other half only while the last proof that a page held the key is no older
+  than three minutes: its `here`, or its `left`. An open page gives one every minute, so
+  three minutes without any mean a tab that sleeps, or one that was closed and whose last
+  word was lost;
+- while a page said `here` no more than 30 minutes ago, and, once a page said that it was
+  being left, for one minute after that.
+
+A page of the same half that the Back button shows is given nothing: it comes back from
+another site or from a closed tab, and is locked as it always was. If its half was left
+within the last minute, its question also removes what waited: the tab was elsewhere, and
+neither its reload nor a link from it to the other half finds anything.
+
+What waits is either minded by a page or on its way to one. A key that a handover leaves for
+the page the tab is going to, and a key that was given to a page which asked for it, is on its
+way: it waits one minute for a page of that half to say `here`, and the half hour begins only
+then. So a page that never arrives or cannot take the handover leaves nothing behind once that
+minute is over; within it, the Back button takes the tab back to its key. While a key is on its way
+to one half, the `here` of a page of the other half does not count. That page is told
+`"tab": false`, and leaves the key anew if it holds it: its tab was sent on and did not go
+("Leave site?", answered with Stay), which a page takes to be so five seconds after it sent
+the tab on, when it is still there. Where nothing is on its way, a `here` from the other half
+counts while the last proof is no older than three minutes: two tabs that the browser made
+from one share `T`, and may be on a half each.
+
+A page that is left for the other half and could not hand the key over (the server did not
+take the handover, or not in time) says `left`: what waits has its minute, and not the half
+hour of a tab whose page is open. A key that was given and does not open under `T` is given
+up (`gone`).
+
+A page of the site that was brought a key by a handover, or was given one, and does not take it
+(the site takes none that it has not held, next paragraph) *minds* it for the Drive: it says
+`here`, `left` and `gone` as a page does that holds the key, and the server cannot tell the
+two apart. It keeps the key nowhere, so it cannot leave it anew where nothing waits any more:
+a word of its that got no answer is said again eight seconds later, until one is answered. When
+it is left for the Drive it says nothing, as the page that arrives
+there asks with `across`, which a `left` would refuse; only where `T` could not go along does
+it say `left`. The next page of the site does the same as this one, by a note of the time that
+is left for it in the tab's storage (`runedrop.minds`), good for one page and for a minute: a
+page that a link or a reload brings, or the Back or Forward button where the browser tells the
+page that is left that the tab stays on the site. Minding stops at the first answer that
+nothing waits (`"tab": false`), when the page is given a key of its own, and when the session
+is over. So a password typed on the Drive alone serves the Drive for as long as the tab stays
+on either half.
+
+The server forgets `stays` when the session ends, when the password changes, when the account
+is deleted, when the account turns *lock on reload* on, when a page says that the tab left the
+site or gave the key up (`gone`), and when it restarts. `T` is then all that is left in the
+browser, and it stays there for as long as the tab does, through a logout and the next
+sign-in: it opens nothing, and a tab whose halves had one each would be asked for the password
+at every step between them. A page that holds `V` again leaves it anew. An account that locks
+on reload has no `T` and leaves nothing: its pages are locked when the tab comes back to them.
+
+Where the server keeps no more (a session's 32 tabs all gave a sign within three minutes, or
+the account left as much as it may), a page goes on without: a reload hands the key on in the
+tab's storage, as before there were two hosts, and the Back button between the halves asks
+for the password. The page notes the refusal with the key it hands on, and asks again ten
+minutes later, or at once when a key is typed in.
+
+The site takes a key that waited only as it takes one from the Drive (next paragraph); the
+Drive takes it as it is. What two origins cannot match exactly:
+
+- a page that was left without the browser saying for where (an address typed in, a
+  bookmark, the buttons, the tab closing) leaves the key waiting for one minute, in which a
+  page of the other half that the tab reaches by the Back or Forward button is given it. On
+  one host such a step found the vault locked. If that page's word never reaches the server,
+  or a page that minds the key is left for a page of the Drive that never arrives, it is three
+  minutes from the page's last `here`;
+- a tab is asked for the password where it would not be on one host when a handover fails,
+  when the server keeps nothing for it, when the site has never held the key and a page of it
+  needs the vault (once), and when its two halves were both reached by a typed
+  address and never by a link, each with the password typed: then each half made a `T` of
+  its own, and the buttons ask until a link is followed, which takes one half's `T` to the
+  other.
+
+**A key the site takes back.** The Drive is where a stranger's file is shown, so the site does
+not take a key on the Drive's word: a flaw there could otherwise hand the account page a key
+of an attacker's making, under which the page would seal what the account stores next. The
+site takes a key that it has held before. While a page of the site holds a vault key it keeps,
+in the browser's storage for the site,
+
+```
+SHA-256("runedrop/v1/known-vault-key" ‖ 0x00 ‖ A ‖ vault ‖ V)
+```
+
+for the key held last. It opens nothing, and with `V` being 32 random bytes it says nothing
+about it; all it can do is say yes to that very key. A key that comes from the Drive is held
+only if this value fits, or if it is the key this browser keeps for the account itself (an
+account that signs in through Google and left its key with nobody). Logging out removes the
+value. The Drive keeps none, and takes what the site hands it: the site is where the key came
+from.
+
+**A key that only this browser keeps** is in the browser's storage for the site, and is never
+copied into the Drive's. A tab that opens the Drive without a key, for such an account, is
+sent to `/enter/` once with `?` in the secret's place. The page there asks who is signed in,
+and if this browser keeps that account's key, it leaves a handover and sends the tab back with
+its secret; if not, with `!`. A key that a tab of the site holds is not given out there:
+`/enter/` is reached by an address anybody can write, and what a tab holds goes to the Drive
+only with the person. If the server gave no answer, or would not take the handover just now,
+the tab goes back with `*`: that says nothing about whether there is a key, and the Drive
+offers to ask again, once for each time the person says so. A Drive that arrives with any of
+these does not ask again by itself, and no tab asks twice within a minute, so a tab never goes
+in circles.
+
+**Logging out** on the site tells the site's tabs at once ("Where the vault key is", above). A
+tab of the Drive is on another origin and hears nothing. So a page that holds a key asks the
+server who is signed in: every minute, and when the tab is looked at again. (A page of the
+site asks too: its question is also the sign that its tab is open.) The answer "not signed in"
+forgets the key there, in every tab of that half; another account, or another vault, forgets
+it too. A request that got no answer says nothing about the session, and the key stays. What
+waited with the server for the account's tabs went with the session.
+
+For fixed inputs (`H` the bytes 0 to 31, `A` sixteen bytes `0xa1`, the vault sixteen `0xb2`,
+`V` thirty-two `0xc3`, the nonce twelve `0xd4`) the token and the sealed bytes are held by two
+tests that must agree: one in the server, which makes them with the Rust core, and one of the
+page's own code.
 
 ### My files
 
@@ -796,8 +1052,8 @@ chunks are numbered from 0 and its last chunk is marked as last. A file with no 
 one sealed chunk, and is read and checked. The files' content, in the manifest's order, is the
 content stream of the link.
 
-So the holder of a share link can read those files and nothing else: not a file's secret `S`,
-not its entry, not another file. The server cannot read or replace the keys, which are sealed
+So the holder of a share link can read those files, and their previews where the link shows them
+("Previews", below), and nothing else: not a file's secret `S`, not its entry, not another file. The server cannot read or replace the keys, which are sealed
 under `T`, nor change which object holds which file without the reader noticing, since each
 object decrypts only under its own key and then must match its file's size and fingerprint. One
 property stated above changes in scope: a stored object has one valid decryption for each link
@@ -824,8 +1080,9 @@ The share's password is not kept.
 
 **What the server learns** of My files: how many files there are, the stored size of each and
 when it was uploaded, put in the Trash and downloaded; how many folders; which file each share
-link opens, its limits and when it is used. Not names, not types, not which folder holds what,
-and not what any file holds. An account whose vault key the service keeps is the stated
+link opens, its limits and when it is used; and which files have a preview, which are pictures and
+videos ("Previews", below). Not names, not types beyond that, not which folder holds what, and
+not what any file holds. An account whose vault key the service keeps is the stated
 exception (see "The copy the service keeps"): the service could open its entries, and so its
 names, as it could its vault.
 
@@ -1204,6 +1461,298 @@ and what the key carries is of a vault the account may no longer have. The notes
 that starts over: nothing opens them any more. While the account has no plan or credit its keys
 rest, and work again when it has one.
 
+## Previews
+
+A preview is a small picture of a file: a copy of a picture, or one frame of a video, at most 512 pixels on
+its longer side. The browser of whoever has the file makes it, seals it, and hands it to the server, which
+puts it in object storage, in a bucket apart from the files, and cannot see it. Pages show previews in lists
+of files, so that nobody has to fetch a file to know which one it is. A preview is a help and never a
+promise: a file without one shows an icon, and a reader treats a preview that is missing, damaged or against
+a rule below as none.
+
+Previews are kept apart from what they show. The content, its keys and its fingerprints are the same
+with and without them, a reader that knows nothing of them opens every link as before, and one can be
+made for a file that was stored long ago.
+
+**Keys.** They come from the secret of the record a preview belongs to: a transfer, or a file of My
+files, with its id and its `S`.
+
+```
+previews key  = KDF(S, "previews")                    without a password
+previews key  = KDF(S ‖ P, "previews+password")       with one
+preview key i = HKDF-SHA-512(previews key), no salt, 32 bytes out,
+                info = "runedrop/v1/preview" ‖ 0x00 ‖ id ‖ i as 4 bytes
+```
+
+`i` is the preview's slot, from 0 (below); a file of My files has one slot, 0. The previews key seals
+nothing. A preview key leads back neither to it nor to another preview's key, and to no key of the
+file: whoever is given one can open that one preview and nothing else.
+
+**Sealing.** Every sealed preview is 16 384 bytes, whatever is in it:
+
+```
+plaintext = length of the picture as 4 bytes ‖ picture ‖ zero bytes up to 16 356
+sealed    = nonce ‖ AES-256-GCM(key = preview key i, nonce, aad = "runedrop/v1/preview" ‖ 0x00, plaintext)
+```
+
+`nonce` is 12 fresh random bytes every time, also when the same picture is sealed again. A picture is
+thus at most 16 352 bytes. A length of 0 is an empty preview: it says that this file has none, and
+looks to the server like any other. The zero bytes are checked on opening.
+
+The key names the record and the slot, so a preview that is handed out for another file, another slot or
+another link does not open. The associated data need not name them, and does not, because someone who has
+a share link opens the preview of a file whose id the link does not tell.
+
+**What a picture may be.** A preview comes from whoever made the link, and is drawn by whoever opens it
+without being asked. So a reader hands to its browser only what is one of two things from the first byte
+to the last, and tells the browser which of the two it is:
+
+- *WebP*: `RIFF`, the exact length, `WEBP`, and then one still, lossy picture: a single `VP8 ` chunk that
+  is a key frame, and nothing else. No `VP8X` header, no `VP8L` (the lossless format), no `ALPH`
+  (transparency, which is packed losslessly too), no other chunk, nothing after the end.
+- *JPEG*: 8 bits, one component or three, baseline or progressive, one frame header, at most 16 scans, and
+  only the segments it takes to draw it (`DQT`, `DHT`, `DRI`, the frame and its scans, `APP0` with a JFIF
+  header that holds no picture of its own, and Adobe's `APP14`). Nothing after the end marker.
+
+Either is between 1 and 512 pixels on each side, by its own header, which is read before anything is
+decoded. No animation, no transparency, no lossless WebP, no colour profile, no Exif, no XMP, no comment,
+and never SVG or any other type. So a stranger's preview reaches two decoders of a reader's browser, that
+of lossy WebP and that of JPEG, and no third.
+The core does this check (`crates/core/src/preview.rs`), for whoever seals a preview and whoever opens one.
+
+**Making one.** From pixels only: the browser decodes the file, draws it smaller, the right way up, and
+encodes what it drew. So nothing of the file's own metadata, a place where a photo was taken among it, is in a
+preview. Every preview is drawn on white, on a canvas that holds no transparency: where the file can be
+seen through, its preview shows white. The browser then reads what its encoder wrote. A WebP that is not
+one lossy picture, as a browser writes that packs a canvas losslessly, is not used: that picture and
+every later one the page makes are JPEG, and a browser that writes neither makes no previews. The
+segments and chunks an encoder adds that are not on the lists above are taken out before sealing
+(`clean`): the `VP8X` header and colour profile that Chromium puts around the picture, Exif, XMP,
+comments, chunks nobody knows. A WebP with `ALPH`, with `VP8L`, that moves, or with more than one picture
+is refused there and not made into something else. Whatever cannot be made, for its format, its size or
+the time it takes, is left out, and the upload does not wait for it.
+
+The largest picture a browser decodes for a preview has 64 million pixels, and fewer on a device that
+says it has little memory (`navigator.deviceMemory`, which Chromium reports): 16 million with 1 GB or
+less, 24 million with 2 GB, 40 million with 4 GB. That holds when sending and in My files alike.
+
+**The previews of a transfer** are a row of slots. The sender's browser decides before the upload which
+files it means to make a preview of, by their names and sizes, and marks them in the manifest:
+
+```json
+{"v":1,"files":[{"name":"a.jpg","size":5,"sha256":"…","preview":true},{"name":"b.txt","size":9,"sha256":"…"}]}
+```
+
+`preview` is `true` or left out. The slot of a marked file is the number of marked files before it. It is
+allowed in either version of the manifest, but not on a file that carries a key, nor beside one. A
+marked file whose preview could not be made has an empty one in its slot.
+
+The number of slots is a power of two, from 1 to 1024: the smallest that holds the marked files. Those
+left over are filled with empty previews. The server is told the number of slots when it is handed the
+first of them, and so learns about how many pictures and videos a transfer holds, not which files they are. All
+slots together may take no more room than the transfer itself, or one slot where that is smaller; a
+sender with more files to mark leaves the rest unmarked.
+
+The slots are handed over in blocks: slots 0 to 31, 32 to 63 and so on, the only block of a smaller row
+being the whole row. A block is stored once. It is not replaced, by the sender or by anyone: a second
+one for the same place is refused, and a sender whose answer was lost takes that refusal for success. They
+may arrive during the upload and after it, as the link does not wait for them. A reader that asks for a
+slot which has not arrived is told that there is none.
+
+Previews need no file, so a transfer that is begun and never uploaded could hold a row of them for the day
+the server waits for its upload. Of transfers on no plan that are still being uploaded the server therefore
+takes only so many in all, a sixteenth of the room there is for previews. When that part is full, a block
+is refused (`previews-full`) while the upload runs and taken once it is complete: the sender's browser
+keeps such a block and sends it once more then. The sender waits for nothing, and a block that was taken
+during the upload stays whatever happens to the tab afterwards.
+
+A sender who switches previews off makes none. The manifest marks no file and the server is told nothing.
+
+**The preview of a file in My files** is slot 0 of a row of one, under the keys of the file's own id and
+secret. Its owner's browser makes it when the file is uploaded, or later: when the owner opens the
+picture or the video, or by itself for what is on the screen (below). The server says in the list of
+files which have one.
+
+It can be replaced, and the rule is the same whether the second one comes a year later or from another
+tab at the same moment: each is sealed with a nonce of its own, the server keeps the one that was
+stored last, whole, and lets go of the other. Neither browser needs to know of the other.
+
+**A share link** opens the previews of its own files and no others. For each file that may have one, the
+link's manifest carries the preview key of slot 0:
+
+```json
+{"v":1,"files":[{"name":"a.jpg","size":5,"sha256":"…","preview_key":"<base64url>"}],"key":"…"}
+{"v":1,"files":[{"name":"a.jpg","size":5,"sha256":"…","key":"…","preview_key":"<base64url>"},{"name":"b.txt","size":9,"sha256":"…","key":"…"}]}
+```
+
+`preview_key` is 32 bytes and allowed only where the file's content key is in the manifest too. The server is
+told that the link shows previews, and hands none out for a link that was not made so. Its owner can switch
+them off for a link: then the manifest carries no such key either, and neither the recipient nor the
+server could undo it. A preview made after the link was opens with the same key and is shown from then on.
+Links made before there were previews show none.
+
+A preview key adds 60 bytes to a file's entry. A link to 1,000 files with names of 255 bytes, each with
+its key and its preview key, seals to 502,300 bytes, under the limit of 524,288 for a manifest
+(`a_share_of_a_thousand_files_with_the_longest_names_and_preview_keys_fits`). With paths longer than
+about 277 bytes for every one of 1,000 files the list no longer fits with the preview keys, and still
+does without them up to about 337: the browser then leaves all preview keys out and makes the link
+without previews, and does not refuse the link.
+
+**Whether a new link shows previews** is its maker's choice, when sending and when sharing from My files.
+The switch is on until it is touched, except for a link with a limit on its downloads: there it is off
+until its maker switches it on, because a preview is seen without a download and the limit does not count it.
+
+**A file saved from a link** has a preview of its own, like any file of My files. The saver's browser opens
+the previews the link shows it, seals them again under the keys of its new files, and stores them for its own
+account. No preview is shared by two records, as the file's bytes are: a saver is given no key by which it
+could open what another account stores, and deleting one's preview takes nobody else's away. Such a
+preview is what the link's sender put there. It is made anew from the file itself when the saver's browser
+has read the whole file and found its fingerprint right.
+
+**What a browser makes by itself.** While its owner looks at a folder of My files, the browser makes the
+previews that the pictures and videos on the screen do not have yet. On the screen is a row or a tile that
+is in the window or less than 200 pixels above or below it. So what a person
+sees when a folder opens is filled in without a scroll, the rest of a long folder as they scroll to it, and
+a file that nobody scrolls to is not fetched for this. For that it downloads the files, or the
+part of a video that holds one frame, in the way it does when they are opened. Each such download counts
+on the plan like any other, a video at its full size although 16 MiB of it are read at most, and tells the
+server that it is for a preview (`for_preview`), so that it does not count towards the
+file being one that is downloaded a lot. How many it makes, how large the files may be and when it stops
+is the browser's decision: pictures up to 20 MiB; in a day a two-hundredth
+of what the plan may download in a month and never more than 5 GB; nothing once half of the plan's
+downloads are used; two files at a time and one video, in one tab of a browser at a time. It begins nothing
+in a tab that is not looked at, while its owner does something else, or where the browser asks for little
+data. What it had begun it finishes, also when its owner goes to another folder meanwhile: it is counted
+already, and would be counted again.
+
+A download that gives no preview is paid for nothing, so the browser fetches no file of which it knows
+that:
+
+- *Not a kind it does not draw.* Before anything is fetched it finds out, without a download, what it
+  makes of each kind of file that lacks a preview: of a video by asking its player (`canPlayType`), of a
+  picture of a kind that only some browsers draw (AVIF, WebP, TIFF, HEIC, HEIF) by drawing a sample of a
+  few hundred bytes that is part of the page. A kind it does not draw is not
+  fetched and nothing is noted or stored for it: another browser of the account that draws it may still
+  make those previews.
+- *Not a kind it could not ask about,* once three files of that kind in a row were fetched and could not
+  be drawn. That is counted for the kind and not for the file, and one that is drawn starts the count anew.
+- *Not a file it began before and did not see the end of.* The file's id is written down in the browser
+  before the download begins and taken out when the attempt is over, however it went. One that is still
+  there at the next visit was under way when the tab went away without a word, as a tab does that a file
+  was too much for, and is not begun again by this browser. A browser that cannot keep such a note
+  fetches nothing for previews. The tabs of a browser share the note and take turns at the work (a lock
+  of the browser, `navigator.locks`), and each reads the note anew as its turn begins: what one tab
+  downloaded today and what failed there holds in the others, and a file that another tab is at is waited
+  for and asked for again, not taken for one that was left. A browser without such locks lets two tabs
+  work at once, which can fetch a file twice.
+- *Not a file saved from somebody else's link.* Its preview is made when its owner opens it.
+- *Not a file of which another browser found that it gives none.* A file of a kind the browser draws that
+  was fetched and gave no picture all the same is given an **empty preview**: sealed and stored like any
+  other, so the server cannot tell it from one that holds a picture, and to every browser of the account
+  it says that one was tried. Before it stores one, the browser asks once more whether the file has a
+  preview by now, and leaves a picture that another browser stored meanwhile. A picture with more pixels
+  than any device decodes here gets one too. What failed for a reason of this browser or this moment gets
+  none and is noted in this browser alone: a kind that could not be asked about, more pixels than this
+  device decodes, time that ran out, an encoder that failed.
+- *Nothing while a picture it made waits to be stored.* Such a picture is kept in the page, 32 of them at
+  most, and only the storing is tried again: after 1, 2, 4, 8, 16, 30 and then every 60 minutes, or as
+  long as the server asks if that is longer, never more than a day. Until one is stored nothing is
+  fetched, in this visit or the next, and then one file at a time until a preview is stored again. Where
+  the server refused, which lasts until something changes (`storage-full`, `plan-needed`, `credit-low`,
+  `previews-full`, `no-previews`), the next visit fetches nothing for a day, as only a preview could find
+  out whether it did. One that is made meanwhile, of a picture that its owner opens, ends the wait.
+- *Nothing for a while after a file that was counted did not come.* The server counts a download as it
+  gives the address, so one that storage or the connection then does not hand over is paid for as well.
+  One whose address never arrives, because the connection went or the server restarted, may be counted
+  and is taken for counted; one that was refused is not. A download of which nothing comes for a minute
+  has not come, and neither has one that is not done after half an hour: a connection that says nothing
+  more would otherwise keep every tab of the browser from its turn. A slow one is finished.
+  Such a file is not fetched again in that visit, and once that happened twice this browser lets it be.
+  And no other is fetched before the same growing waits are over, in no tab and at no visit, and then one
+  at a time until one comes.
+- *Not a file that the end of the page interrupted twice.* What is under way when the page is left, loaded
+  again or locked was counted, or may have been a moment before, and the page hears no more of it. It is
+  noted as one that did not come, and used part of the day's downloads, but nothing waits for it. A phone
+  ends a tab in the background without telling it. So what is under way when the tab is hidden is noted in
+  the same way, in place of the note that it was begun, and that is taken back when the tab is looked at
+  again or sees the end of the file. No such mark runs out: a browser whose owner never stays for as long
+  as a download takes lets the files be, and they get their previews when they are opened.
+
+Files that were interrupted or did not come before are fetched after all others on the screen, which are
+taken from the top down.
+
+When its owner opens a picture or plays a video, the preview is made of what is there already and costs no
+download; it takes the place of an empty one. The browser's note (`runedrop.previews` in its local
+storage) holds the account's id, the bytes downloaded for previews today, up to 1,000 files of which none
+could be made or that did not come, up to 200 that were begun and not ended, a count for each of up to 32
+kinds of file, and until when it waits, for the store or after files that did not come. A list that is
+full is not shortened to make room: such a browser begins nothing more. The server is told nothing of the
+note. It is with the Drive's own host, which logging out on the site does not reach: the Drive removes it
+when it finds that nobody is signed in any more, or somebody else, within a minute if it is open, locked or
+not, and otherwise when it is next opened.
+
+**Where they lie.** In object storage and not in the server's database or on its disk: one object for each
+block of a transfer, one for each file of My files, in a bucket that holds previews and nothing else, with
+a key that opens no other bucket. An object is named by random bytes that say nothing, a new name for each
+one stored. The database holds which record and block an object belongs to and how many slots it has.
+
+A bucket that takes previews is given a mark with the first of them: one more object, `marks/<random>`, 16
+random bytes whose name the database keeps. The server stores, writes off and deletes previews only in a
+bucket that has its mark. One that answers without it is another bucket that has come to stand under the
+same name, or the right one emptied, and "no such object" from it says nothing about any preview.
+
+**Who is given a preview, and when.** The server carries sealed previews in its own answers and gives no
+address for them, unlike for files: it fetches them from storage, passes them on and keeps nothing. So each
+request is looked at when it is made, and nothing given out earlier works on:
+
+- for a link: whoever could download from it at that moment, after the same proofs: the auth token, the
+  password proof if there is a password, and a download left. Nothing once the link has ended, was stopped,
+  is blocked, or has used up its downloads;
+- for a file of My files: the session of the account that keeps it, with the file's auth token.
+
+Asking for previews is no download. It uses up none, does not lengthen the life of a transfer that lasts while
+it is downloaded, and is not counted against a plan's downloads. It has limits of its own:
+what one visitor asks for is counted against that visitor, whether there is a preview or not, and what is
+read from storage against the link it is read for. So nobody can use up for others what they did not read,
+and one link cannot use up what the others have.
+
+An account whose plan has ended keeps seeing the previews of its own files, also after its downloads have
+stopped and its files are handed to nobody: they belong to the list of what it keeps, like the names. It
+stores no new ones until it has a plan again.
+
+**They live and die with the record.** A preview belongs to one record and goes when that goes, by whichever
+way: deleted, expired, thirty days in the Trash, at the end of a plan, removed with its account. It is no
+part of the file's stored object, so it stays where it is when that object is moved, copied, taken out of
+another or given a new name, and there is nothing to set aside when a link is blocked. When a vault is started
+over they stay with its files: the owner's browser has lost their keys as it has the files', and a share link
+made before still opens both.
+
+**What is held as evidence keeps its previews** until the hold ends, as they are something the link showed.
+The record stays, and with it what it has. A preview of it that is replaced while a hold covers the record,
+its stored object or its account is set aside and not deleted, and so is the record of one that storage
+loses: it counts for nobody and is shown to nobody, lies where it lay, and goes when no hold covers its
+record any more. Storing is never refused for a hold. Whoever stores a preview, a person or a browser by
+itself, is answered as always and cannot tell that there is one.
+
+What a hold found is written down with it, half a minute after it began: how many objects of previews
+counted then for everything it covers, and one fingerprint of them all, which is the SHA-256 of the SHA-256
+of each object, those put in ascending order first. It does not change when the objects are moved to
+another bucket, and anybody who is handed the objects can work it out. A block that a held transfer is
+given later is kept like the others and is not in the fingerprint.
+
+**What the server learns** besides: that a file of My files has a preview, so that it is most likely a
+picture or a video; about how many of those a transfer holds; which slots, or which files of a share link, a
+visitor's browser asked for, which is what is on the screen and a few files after it; and that a browser
+fills in missing previews, from files that are read one after another and then have one. It learns nothing
+of what a preview shows, how large the picture in it is, or whether there is one in a given slot.
+
+A preview that storage has lost is one that is not there: an icon, and in My files the owner's browser
+makes it again.
+
+**What it can still do.** It can withhold a preview, or hand out an older one of the same file in place of a
+newer. A sender can put any small picture in a preview: that it matches the file is checked by nobody until the
+file is opened, and only the file is checked against its fingerprint.
+
 ## Test vectors
 
 `crates/core/tests/vectors/v1.json` holds, for fixed inputs: every derived key and verifier, the
@@ -1221,6 +1770,14 @@ stream missing, bytes after the end, two streams exchanged, the files sealed as 
 the content key, under each other's keys, under another transfer's file keys, a changed byte) and
 stored sizes that are not the sum. `stored_size` holds the least and the most a transfer sealed apart
 is stored as, and sizes outside them.
+`v1-previews.json` holds previews, for the transfers of `v1.json`: pictures as browsers' encoders wrote them
+(WebP as Chromium writes it, with a header and a colour profile; WebP as libwebp writes it, the picture
+alone; JPEG as Firefox writes it) and what is kept of each; the previews key of each transfer, and for four
+slots the preview key and the SHA-256 of what is sealed, an empty preview among them; the manifest of a
+transfer that marks files, in both versions, and those of two share links; the slots for so many files, and
+the most a transfer of a given stored size may mark; and under `refused` pictures and manifests a reader
+must refuse, a WebP with transparency and a lossless one among them, and under `refused.encoded` what an
+encoder may write that no preview is made of (Chromium's WebP with transparency, libwebp's lossless one).
 `v1-account.json` holds the same for accounts: the Argon2id output, login proof, verifier and
 password key for a password, a recovery code as text and its key, both wrapped copies of the
 vault key, sealed items, and the item ids made from names. Under `by_service` it holds an
@@ -1240,6 +1797,8 @@ opening, or people could no longer open their vaults. Answers for something new 
 
 ## What this does not protect against
 
+- **A preview that lies.** It shows what the sender put there, which need not be the file ("Previews",
+  above).
 - **The page itself.** The code that does all of the above is delivered by the RuneDrop server.
   Whoever controls that delivery could serve code that leaks keys. A strict content-security
   policy, no third-party scripts and integrity hashes narrow this; they do not remove it.
