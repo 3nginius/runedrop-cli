@@ -1,6 +1,7 @@
 # runedrop
 
-The command-line client for [RuneDrop](https://runedrop.app), end-to-end encrypted file sharing.
+The open-source command-line client for [RuneDrop](https://runedrop.app), end-to-end encrypted file
+sharing.
 Send files and folders as links from a terminal, download links, and work with your Drive, the
 private storage of a paid account. Files are encrypted and decrypted on your computer, and the
 server only ever stores ciphertext.
@@ -19,6 +20,26 @@ protocol specification:
 | [`docs/release-signers`](docs/release-signers) | The public key that signs releases |
 
 ## Install
+
+On macOS and Linux:
+
+```sh
+curl -fsSL https://runedrop.app/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://runedrop.app/install.ps1 | iex
+```
+
+The script downloads the file for your system, checks its SHA-256 and puts it in `~/.local/bin`, or
+in `%LOCALAPPDATA%\Programs\RuneDrop` on Windows. Set `RUNEDROP_DIR` to choose another folder. It
+needs no `sudo` and no administrator. Run it again to update, and delete the file to remove it. You
+can [read](https://runedrop.app/install.sh) [both](https://runedrop.app/install.ps1) before you run
+one.
+
+### Download the file yourself
 
 Download the file for your system from [runedrop.app/command-line](https://runedrop.app/command-line/)
 or from [Releases](https://github.com/3nginius/runedrop-cli/releases). It is a single file with
